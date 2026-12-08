@@ -821,7 +821,7 @@ public class RolapEvaluator implements Evaluator {
       default:
         switch ( root.solveOrderMode ) {
           case ABSOLUTE:
-            maxSolveMember = getAbsoluteMaxSolveOrder();
+            maxSolveMember = measureBeforeAggregate( getAbsoluteMaxSolveOrder() );
             break;
           case SCOPED:
             maxSolveMember = getScopedMaxSolveOrder();
@@ -1201,6 +1201,35 @@ public class RolapEvaluator implements Evaluator {
    * <p>
    * No special consideration is given to the aggregate function.
    */
+  /**
+   * A calculation built on Aggregate (a VisualTotals member, solve order 99, or any calculated
+   * member of another hierarchy that aggregates a set) can only aggregate a measure that has an
+   * aggregator. When the current measure is a calculated one without an aggregator, expanding the
+   * Aggregate first fails with "Could not find an aggregator in the current evaluation context".
+   * In that case the calculated measure is expanded first, inside the aggregate member's context:
+   * its formula's stored measures are then aggregated, which is what SSAS does (a ratio at a
+   * visual total is the ratio of the totals). Where the Aggregate could have succeeded nothing
+   * changes.
+   */
+  private RolapCalculation measureBeforeAggregate( RolapCalculation maxSolveMember ) {
+    if ( !maxSolveMember.containsAggregateFunction() ) {
+      return maxSolveMember;
+    }
+    RolapCalculation measureCalc = null;
+    for ( int i = 0; i < calculationCount; i++ ) {
+      final RolapCalculation calculation = calculations[i];
+      if ( calculation != maxSolveMember && calculation.getHierarchyOrdinal() == 0
+          && !calculation.containsAggregateFunction() ) {
+        measureCalc = calculation;
+        break;
+      }
+    }
+    if ( measureCalc == null || getProperty( Property.AGGREGATION_TYPE.name, null ) != null ) {
+      return maxSolveMember;
+    }
+    return measureCalc;
+  }
+
   private RolapCalculation getAbsoluteMaxSolveOrder() {
     // Find member with the highest solve order.
     RolapCalculation maxSolveMember = calculations[0];
