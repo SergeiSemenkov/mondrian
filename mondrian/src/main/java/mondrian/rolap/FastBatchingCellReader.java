@@ -85,7 +85,15 @@ public class FastBatchingCellReader implements CellReader {
 
     private final Execution execution;
 
-    public HashMap<List<List<Member>>, CompoundPredicateInfo> aggregationListHash = new HashMap<>();
+    /**
+     * The compound predicate of an aggregation list, per base cube: a predicate is built from the
+     * columns of one measure's star, so in a virtual cube a list aggregated for measures of two base
+     * cubes needs one for each. Keyed by the list alone, a measure of one base cube was given the
+     * predicate built for another's -- its SQL joined the dimension to the other fact table, with
+     * no join between the two facts (a cartesian product: ClickHouse "Memory limit exceeded" on a
+     * Power BI total row, Wechsler BI01, 2026-12-10).
+     */
+    public HashMap<mondrian.util.Pair<RolapCube, List<List<Member>>>, CompoundPredicateInfo> aggregationListHash = new HashMap<>();
 
     /**
      * Creates a FastBatchingCellReader.

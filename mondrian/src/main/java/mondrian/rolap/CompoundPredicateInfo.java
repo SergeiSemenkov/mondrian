@@ -121,6 +121,10 @@ public class CompoundPredicateInfo {
       return null;
     }
     compoundPredicate = makeCompoundPredicate( compoundGroupMap, cube, evaluator );
+    if ( compoundPredicate != null && tupleList instanceof mondrian.calc.impl.DefinedTupleList ) {
+      compoundPredicate = byDefinition( compoundPredicate, (mondrian.calc.impl.DefinedTupleList) tupleList,
+          (RolapStoredMeasure) measure, cube );
+    }
     if ( compoundPredicate != null ) {
       for ( BitKey bitKey : compoundGroupMap.keySet() ) {
         compoundBitKey = compoundBitKey.or( bitKey );
@@ -267,6 +271,58 @@ public class CompoundPredicateInfo {
       levelMember = levelMember.getParentMember();
     }
     return memberUnsatisfiable;
+  }
+
+  /**
+   * The tuples' predicate written by the set's definition (see TupleSubqueryPredicate), when every
+   * level is a column of this measure's star and every measure of the definition is a stored
+   * measure of the same cube; otherwise the tuples' predicate as it is.
+   */
+  private static StarPredicate byDefinition( StarPredicate tuples, mondrian.calc.impl.DefinedTupleList list,
+      RolapStoredMeasure measure, RolapCube cube ) {
+    mondrian.olap.fun.TupleFilterDefinition definition = list.getDefinition();
+    RolapStar star = getStar( measure );
+    List<RolapStar.Column> columns = new ArrayList<RolapStar.Column>();
+    for ( mondrian.olap.Level level : definition.getLevels() ) {
+      if ( !( level instanceof RolapCubeLevel ) ) {
+        return tuples;
+      }
+      RolapStar.Column column = ( (RolapCubeLevel) level ).getBaseStarKeyColumn( cube );
+      if ( column == null || column.getStar() != star || column.getTable().isFunky() ) {
+        return tuples;
+      }
+      columns.add( column );
+    }
+    List<RolapStar.Measure> measures = new ArrayList<RolapStar.Measure>();
+    for ( Member member : definition.getMeasures() ) {
+      if ( !( member instanceof RolapStoredMeasure ) || !cube.equals( ( (RolapStoredMeasure) member ).getCube() ) ) {
+        return tuples;
+      }
+      Object starMeasure = ( (RolapStoredMeasure) member ).getStarMeasure();
+      if ( !( starMeasure instanceof RolapStar.Measure ) || ( (RolapStar.Measure) starMeasure ).getStar() != star ) {
+        return tuples;
+      }
+      measures.add( (RolapStar.Measure) starMeasure );
+    }
+    if ( list.getArity() != columns.size() ) {
+      return tuples;
+    }
+    boolean[] nullable = new boolean[columns.size()];
+    for ( List<Member> tuple : list ) {
+      for ( int i = 0; i < nullable.length; i++ ) {
+        Member member = tuple.get( i );
+        if ( member.isAll() || member.isCalculated() || member.getLevel() != definition.getLevels().get( i )
+            && !member.getLevel().getUniqueName().equals( definition.getLevels().get( i ).getUniqueName() ) ) {
+          return tuples;
+        }
+        // As the enumerated predicate decides it (ValueColumnPredicate): by the key. A NULL key
+        // reaches the member as RolapUtil.sqlNullValue, which Member.isNull() does not report
+        // for every driver (ClickHouse).
+        Object key = member instanceof RolapMember ? ( (RolapMember) member ).getKey() : null;
+        nullable[i] |= member.isNull() || key == null || key == RolapUtil.sqlNullValue;
+      }
+    }
+    return new mondrian.rolap.agg.TupleSubqueryPredicate( tuples, star, columns, nullable, measures );
   }
 
   private StarPredicate makeCompoundPredicate( Map<BitKey, List<RolapCubeMember[]>> compoundGroupMap,

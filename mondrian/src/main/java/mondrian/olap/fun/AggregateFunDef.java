@@ -85,6 +85,9 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
         private final Calc calc;
         private final Member member;
 
+        /** How the set is defined, when SQL can say it by its definition; else null. */
+        private final TupleFilterDefinition definition;
+
         public AggregateCalc(
             Exp exp, ListCalc listCalc, Calc calc, Member member)
         {
@@ -92,6 +95,27 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
             this.listCalc = listCalc;
             this.calc = calc;
             this.member = member;
+            this.definition =
+                exp instanceof ResolvedFunCall
+                && ((ResolvedFunCall) exp).getArgCount() > 0
+                    ? TupleFilterDefinition.of(((ResolvedFunCall) exp).getArg(0))
+                    : null;
+        }
+
+        /**
+         * Tuples from which on an aggregation over a set of known definition is written into
+         * SQL by that definition (mondrian.rolap.tupleSubqueryMinTuples, default 100; 0 turns
+         * it off). Below it the tuples themselves are short enough, and cache better.
+         */
+        static int tupleSubqueryMinTuples() {
+            String value = MondrianProperties.instance()
+                .getProperty("mondrian.rolap.tupleSubqueryMinTuples");
+            try {
+                return value == null || value.trim().isEmpty()
+                    ? 100 : Integer.parseInt(value.trim());
+            } catch (NumberFormatException e) {
+                return 100;
+            }
         }
 
         public AggregateCalc(Exp exp, ListCalc listCalc, Calc calc) {
@@ -103,6 +127,13 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
             final int savepoint = evaluator.savepoint();
             try {
                 TupleList list = evaluateCurrentList(listCalc, evaluator);
+                if (definition != null) {
+                    int min = tupleSubqueryMinTuples();
+                    if (min > 0 && list.size() >= min) {
+                        list = new mondrian.calc.impl.DefinedTupleList(
+                            list.getArity(), list, definition);
+                    }
+                }
                 if (member != null) {
                     evaluator.setContext(member);
                 }
@@ -189,7 +220,11 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
             boolean tupleSizeWithinInListSize =
                 tupleList.size()
                     <= MondrianProperties.instance().MaxConstraints.get();
-            if (unlimitedIn || tupleSizeWithinInListSize) {
+            if (unlimitedIn || tupleSizeWithinInListSize
+                || tupleList instanceof mondrian.calc.impl.DefinedTupleList)
+            {
+                // A list of known definition is written into SQL by that
+                // definition, whatever its size.
                 // If the DBMS does not have an upper limit on IN list
                 // predicate size, then don't attempt any list
                 // optimization, since the current algorithm is

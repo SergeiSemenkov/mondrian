@@ -312,8 +312,10 @@ public abstract class RolapAggregationManager {
         FastBatchingCellReader fastBatchingCellReader = null;
         if(cellReader instanceof FastBatchingCellReader) {
             fastBatchingCellReader = (FastBatchingCellReader)cellReader;
-            if(fastBatchingCellReader.aggregationListHash.containsKey(aggregationList)) {
-                return fastBatchingCellReader.aggregationListHash.get(aggregationList);
+            CompoundPredicateInfo cached = fastBatchingCellReader.aggregationListHash.get(
+                mondrian.util.Pair.of(measure.getCube(), aggregationList));
+            if (cached != null) {
+                return cached;
             }
         }
 
@@ -332,7 +334,8 @@ public abstract class RolapAggregationManager {
                 aggregationList, measure, evaluator);
         }
         if(fastBatchingCellReader != null) {
-            fastBatchingCellReader.aggregationListHash.put(aggregationList, predicateInfo);
+            fastBatchingCellReader.aggregationListHash.put(
+                mondrian.util.Pair.of(measure.getCube(), aggregationList), predicateInfo);
         }
         return predicateInfo;
     }

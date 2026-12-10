@@ -456,7 +456,21 @@ public abstract class AbstractQuerySpec implements QuerySpec {
                 table.addToFrom(sqlQuery, false, true);
             }
             StringBuilder buf = new StringBuilder();
-            predicate.toSql(sqlQuery, buf);
+            if (predicate instanceof TupleSubqueryPredicate) {
+                // The subquery reads the same conditions as this statement.
+                java.util.List<mondrian.util.Pair<RolapStar.Column, StarColumnPredicate>> context =
+                    new java.util.ArrayList<mondrian.util.Pair<RolapStar.Column, StarColumnPredicate>>();
+                RolapStar.Column[] columns = getColumns();
+                for (int i = 0; i < columns.length; i++) {
+                    StarColumnPredicate columnPredicate = getColumnPredicate(i);
+                    if (columnPredicate != null) {
+                        context.add(mondrian.util.Pair.of(columns[i], columnPredicate));
+                    }
+                }
+                ((TupleSubqueryPredicate) predicate).toSql(sqlQuery, buf, context);
+            } else {
+                predicate.toSql(sqlQuery, buf);
+            }
             final String where = buf.toString();
             if (!where.equals("true")) {
                 sqlQuery.addWhere(where);
