@@ -1057,6 +1057,60 @@ public class RolapStar {
         }
 
         /**
+         * The fact table's foreign key, when this column is exactly the key its
+         * table is joined to the fact table on ({@code fact.fk = dim.key}),
+         * else null. A predicate on this column may then be written on the
+         * foreign key instead, with the join kept: for every row the join
+         * keeps the two are equal, so no result changes, but the database can
+         * filter the fact table before joining. ClickHouse cannot push
+         * {@code dim.MonthYear = '202501'} through the join and scanned the
+         * whole fact table (1.34 s); {@code fact.monthyear = '202501'} used the
+         * fact table's primary key (0.21 s) (Wechsler, BI01, 2026-12-10).
+         * Unlike {@link #getFactColumnExpression()} this never drops the join,
+         * so fact rows without a dimension row stay excluded.
+         */
+        public MondrianDef.Expression getJoinKeyFactExpression() {
+            if (table == null || !(expression instanceof MondrianDef.Column)) {
+                return null;
+            }
+            final Table parent = table.getParentTable();
+            final Condition condition = table.getJoinCondition();
+            if (parent == null || condition == null
+                || parent != getStar().getFactTable()
+                || !(condition.getLeft() instanceof MondrianDef.Column)
+                || !(condition.getRight() instanceof MondrianDef.Column))
+            {
+                return null;
+            }
+            final MondrianDef.Column self = (MondrianDef.Column) expression;
+            final MondrianDef.Column left = (MondrianDef.Column) condition.getLeft();
+            final MondrianDef.Column right = (MondrianDef.Column) condition.getRight();
+            if (sameColumn(self, right, table.getAlias())
+                && left.table != null && left.table.equals(parent.getAlias()))
+            {
+                return left;
+            }
+            if (sameColumn(self, left, table.getAlias())
+                && right.table != null && right.table.equals(parent.getAlias()))
+            {
+                return right;
+            }
+            return null;
+        }
+
+        private static boolean sameColumn(
+            MondrianDef.Column a, MondrianDef.Column b, String tableAlias)
+        {
+            if (a.name == null || !a.name.equals(b.name)) {
+                return false;
+            }
+            final String aTable = a.table == null ? tableAlias : a.table;
+            final String bTable = b.table == null ? tableAlias : b.table;
+            return aTable != null && aTable.equals(bTable)
+                && aTable.equals(tableAlias);
+        }
+
+        /**
          * Sets the fact-table expression described by
          * {@link #getFactColumnExpression()}. Called once, at star-build
          * time, from {@link Table#makeColumns}.

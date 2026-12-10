@@ -704,7 +704,7 @@ public class Query extends QueryPart {
                 Exp prevSet = axes[i].getSet();
                 if(axes[i].isNonEmpty()) {
                     ArrayList<Exp> memberExps = new ArrayList<Exp>();
-                    for(Member member: this.measuresMembers) {
+                    for(Member member: nonEmptyMeasures(i)) {
                         memberExps.add(new MemberExpr(member));
                     }
                     Exp[] nonEmptyArgs;
@@ -1554,6 +1554,45 @@ public class Query extends QueryPart {
             compiler = RolapUtil.createDependencyTestingCompiler(compiler);
         }
         return compiler;
+    }
+
+    /**
+     * The measures a NON EMPTY axis is checked against: those named on the
+     * query's other axes and its slicer, the cells the axis is shown beside.
+     *
+     * <p>{@link #measuresMembers} also holds every stored measure a calculated
+     * measure reads. Checking against those as well evaluated them in the
+     * axis's default context, and loaded them there: {@code WITH MEMBER t AS
+     * ([Measures].[_PersCN], [Date].[202501])} beside {@code NON EMPTY
+     * [Employer].Members} loaded a distinct count over the whole fact table,
+     * every period, which no cell needs (2-4 s per measure; Wechsler, BI01,
+     * 2026-12-10), and kept a row on that measure's all-period value. When no
+     * measure is named on the other axes or the slicer, every referenced
+     * measure is used, as before.
+     */
+    private Set<Member> nonEmptyMeasures(int axisOrdinal) {
+        final Set<Member> named = new LinkedHashSet<Member>();
+        final MdxVisitorImpl collector = new MdxVisitorImpl() {
+            public Object visit(MemberExpr memberExpr) {
+                if (memberExpr.getMember().isMeasure()) {
+                    named.add(memberExpr.getMember());
+                }
+                return super.visit(memberExpr);
+            }
+        };
+        for (int j = 0; j < axes.length; j++) {
+            if (j != axisOrdinal && axes[j].getSet() != null) {
+                axes[j].getSet().accept(collector);
+            }
+        }
+        if (slicerAxis != null && slicerAxis.getSet() != null) {
+            slicerAxis.getSet().accept(collector);
+        }
+        if (named.isEmpty()) {
+            return measuresMembers;
+        }
+        named.retainAll(measuresMembers);
+        return named.isEmpty() ? measuresMembers : named;
     }
 
     /**

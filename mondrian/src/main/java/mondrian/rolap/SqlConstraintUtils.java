@@ -524,7 +524,12 @@ public class SqlConstraintUtils {
     } else {
       RolapStar.Table table = column.getTable();
       table.addToFrom( sqlQuery, false, true );
-      expr = column.generateExprString( sqlQuery );
+      // The join stays; the predicate goes on the fact table's foreign key when the column is the
+      // join key and the fact table is in this query (RolapStar.Column#getJoinKeyFactExpression).
+      final MondrianDef.Expression fk = column.getJoinKeyFactExpression();
+      expr = fk != null && column.getFactColumnExpression() == null && sqlQuery.hasFromAlias( fk.getTableAlias() )
+        ? fk.getExpression( sqlQuery )
+        : column.generateExprString( sqlQuery );
     }
     return expr;
   }

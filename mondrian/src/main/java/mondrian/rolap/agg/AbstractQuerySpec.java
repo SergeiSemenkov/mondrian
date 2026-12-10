@@ -11,6 +11,8 @@
 */
 package mondrian.rolap.agg;
 
+import mondrian.olap.MondrianDef;
+
 import mondrian.olap.Util;
 import mondrian.rolap.*;
 import mondrian.rolap.sql.SqlQuery;
@@ -101,6 +103,25 @@ public abstract class AbstractQuerySpec implements QuerySpec {
         return null;
     }
 
+    /**
+     * The expression a column's WHERE predicate is written on: the fact
+     * table's foreign key when the column is the key of a dimension joined
+     * directly to the fact table ({@link RolapStar.Column#getJoinKeyFactExpression}),
+     * otherwise {@code expr}. The SELECT list and GROUP BY keep {@code expr}.
+     */
+    static String predicateExpr(
+        RolapStar.Column column, String expr, SqlQuery sqlQuery)
+    {
+        if (column.getFactColumnExpression() != null) {
+            return expr;
+        }
+        final MondrianDef.Expression fk = column.getJoinKeyFactExpression();
+        if (fk == null || !sqlQuery.hasFromAlias(fk.getTableAlias())) {
+            return expr;
+        }
+        return fk.getExpression(sqlQuery);
+    }
+
     protected void addMeasure(RolapStar.Measure measure, SqlQuery sqlQuery) {
         for (int i = 0, count = getMeasureCount(); i < count; i++) {
             if(measure == getMeasure(i)) {
@@ -138,7 +159,7 @@ public abstract class AbstractQuerySpec implements QuerySpec {
 
         StarColumnPredicate predicate = getColumnPredicate(column);
         final String where = RolapStar.Column.createInExpr(
-                expr,
+                predicateExpr(column, expr, sqlQuery),
                 predicate,
                 column.getDatatype(),
                 sqlQuery);
@@ -355,11 +376,20 @@ public abstract class AbstractQuerySpec implements QuerySpec {
                 // this is a funky dimension -- ignore for now
                 continue;
             }
-            table.addToFrom(innerSqlQuery, false, true);
-            String expr = column.generateExprString(innerSqlQuery);
+            String expr;
+            if (column.getFactColumnExpression() != null) {
+                // The schema's AttributeMapping, as in addColumn: the fact
+                // table carries the value, so the dimension is not joined.
+                // The distinct-count path ignored it and always joined.
+                getStar().getFactTable().addToFrom(innerSqlQuery, false, false);
+                expr = column.getFactColumnExpression().getExpression(innerSqlQuery);
+            } else {
+                table.addToFrom(innerSqlQuery, false, true);
+                expr = column.generateExprString(innerSqlQuery);
+            }
             StarColumnPredicate predicate = getColumnPredicate(i);
             final String where = RolapStar.Column.createInExpr(
-                expr,
+                predicateExpr(column, expr, innerSqlQuery),
                 predicate,
                 column.getDatatype(),
                 innerSqlQuery);
