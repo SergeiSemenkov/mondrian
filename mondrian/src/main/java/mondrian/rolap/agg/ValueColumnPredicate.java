@@ -51,8 +51,20 @@ public class ValueColumnPredicate
         return value;
     }
 
+    /**
+     * The column and the value. A subcube predicate's text is part of the
+     * native-set and segment cache keys (RolapNativeSet, Segment), so the
+     * value alone made a filter on one column equal to the same value on
+     * another: "Vertragsende in den Vorjahren" = Ja and "Vertragsende im
+     * Laufjahr" = Ja were both "Ja", and the second query of a session got the
+     * first one's members and cells (Wechsler BI01, 2026-12-11).
+     */
     public String toString() {
-        return String.valueOf(value);
+        final RolapStar.Column column = getConstrainedColumn();
+        if (column == null || column.getExpression() == null) {
+            return String.valueOf(value);
+        }
+        return column.getExpression().getGenericExpression() + "=" + value;
     }
 
     public boolean equalConstraint(StarPredicate that) {

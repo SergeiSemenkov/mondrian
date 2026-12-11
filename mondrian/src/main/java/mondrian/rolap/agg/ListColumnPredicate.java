@@ -194,7 +194,8 @@ public class ListColumnPredicate extends AbstractColumnPredicate {
             if (j > 0) {
                 buf.append(", ");
             }
-            buf.append(children.get(j));
+            // the values only: the column is already in front of the braces
+            children.get(j).describe(buf);
         }
         buf.append('}');
     }
