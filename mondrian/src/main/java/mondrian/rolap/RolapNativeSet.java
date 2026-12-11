@@ -136,7 +136,14 @@ public abstract class RolapNativeSet extends RolapNative {
       if ( evaluator instanceof RolapEvaluator ) {
         final StarPredicate subcubePredicate =
           ( (RolapEvaluator) evaluator ).getSubcubePredicate();
-        if ( subcubePredicate != null ) {
+        // A virtual cube has no star: it reaches here only for a read of a
+        // level's members that joins no fact table (the context needs no join),
+        // which a subselect cannot restrict without one. The members stay those
+        // of the level, as the MDX asks; the caller tests them for data itself.
+        // Rendering the predicate threw a NullPointerException
+        // (NonEmptyCrossJoin falling back to <level>.AllMembers on a virtual
+        // cube under a subselect, BI01 webportal total, 2026-12-11).
+        if ( subcubePredicate != null && ( aggStar != null || baseCube.getStar() != null ) ) {
           final StarPredicate predicate;
           if ( aggStar != null ) {
             // On the aggregate's own columns, which join their tables as they render.
