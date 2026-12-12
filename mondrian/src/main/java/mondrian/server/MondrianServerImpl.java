@@ -303,6 +303,47 @@ public class MondrianServerImpl
         return repository.getDatabases(connection);
     }
 
+    /**
+     * The data sources with Jdbc, JdbcUser and JdbcPassword removed from their
+     * DataSourceInfo. Shared with DISCOVER_DATASOURCES read without a
+     * connection (engine .111).
+     */
+    public static List<Map<String, Object>> withoutCredentials(
+        List<Map<String, Object>> databases)
+    {
+        // We can't let JdbcPassword leak out of the public API, so we remove
+        // it here. This is only called by the XMLA servlets.
+        for (Map<String, Object> db : databases) {
+            String dsi = (String) db.get("DataSourceInfo");
+
+            if (dsi == null) {
+                break;
+            }
+
+            mondrian.olap.Util.PropertyList pl = mondrian.olap.Util.parseConnectString(dsi);
+
+            boolean removed =
+                pl.remove(mondrian.rolap.RolapConnectionProperties.Jdbc.name());
+            removed |= pl.remove(mondrian.rolap.RolapConnectionProperties.JdbcUser.name());
+            removed |= pl.remove(mondrian.rolap.RolapConnectionProperties.JdbcPassword.name());
+
+            if (removed) {
+                db.put("DataSourceInfo", pl.toString());
+            }
+        }
+        return databases;
+    }
+
+    /**
+     * Whether the catalog names and data sources are read from the repository
+     * file (datasources.xml) alone, so {@link #getCatalogNames} and
+     * {@link #getDatabases} work with a null connection. An implicit repository
+     * reads them from the connection's schema.
+     */
+    public boolean listsWithoutConnection() {
+        return repository instanceof FileRepository;
+    }
+
     @Override
     public CatalogLocator getCatalogLocator() {
         if (shutdown) {

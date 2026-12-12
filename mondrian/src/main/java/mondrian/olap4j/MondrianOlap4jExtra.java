@@ -11,6 +11,8 @@
 */
 package mondrian.olap4j;
 
+import mondrian.server.MondrianServerImpl;
+
 import mondrian.olap.*;
 import mondrian.olap.Property;
 import mondrian.olap.Util.PropertyList;
@@ -295,31 +297,10 @@ class MondrianOlap4jExtra implements XmlaHandler.XmlaExtra {
         MondrianServer server =
             MondrianServer.forConnection(
                 olap4jConnection.getMondrianConnection());
-        final List<Map<String, Object>> databases =
-            server.getDatabases(olap4jConnection.getMondrianConnection());
-
-        // We can't let JdbcPassword leak out of the public API, so we remove
-        // it here. This is only called by the XMLA servlets.
-        for (Map<String, Object> db : databases) {
-            String dsi = (String) db.get("DataSourceInfo");
-
-            if (dsi == null) {
-                break;
-            }
-
-            PropertyList pl = Util.parseConnectString(dsi);
-
-            boolean removed =
-                pl.remove(RolapConnectionProperties.Jdbc.name());
-            removed |= pl.remove(RolapConnectionProperties.JdbcUser.name());
-            removed |= pl.remove(RolapConnectionProperties.JdbcPassword.name());
-
-            if (removed) {
-                db.put("DataSourceInfo", pl.toString());
-            }
-        }
-        return databases;
+        return MondrianServerImpl.withoutCredentials(
+            server.getDatabases(olap4jConnection.getMondrianConnection()));
     }
+
 
     public Map<String, Object> getAnnotationMap(MetadataElement element)
         throws SQLException

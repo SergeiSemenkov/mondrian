@@ -1849,6 +1849,39 @@ public enum RowsetDefinition {
         }
     }
 
+    /**
+     * Engine .111: the server, when DISCOVER_DATASOURCES or DISCOVER_PROPERTIES
+     * can be answered from datasources.xml without opening a catalog; else
+     * null. A request naming no catalog opened the first catalog that would
+     * open -- a full schema load, SQL included, per new XMLA session -- only to
+     * read the catalog names and data sources the repository file already
+     * lists: about two such requests per Power BI connection (Wechsler, BI01,
+     * 2026-12-12). A request naming a catalog (the Catalog property or a
+     * CATALOG_NAME restriction) or a data source still connects, as before, so
+     * an unknown name still fails the same way.
+     */
+    static MondrianServerImpl fileRepositoryServer(
+        Rowset rowset, XmlaHandler handler)
+    {
+        final XmlaRequest request = rowset.request;
+        if (request.getProperties().get(PropertyDefinition.Catalog.name())
+                != null
+            || request.getProperties().get(
+                PropertyDefinition.DataSourceInfo.name()) != null
+            || request.getRestrictions().containsKey(
+                Property.StandardMemberProperty.CATALOG_NAME.name()))
+        {
+            return null;
+        }
+        if (handler.connectionFactory instanceof MondrianServerImpl
+            && ((MondrianServerImpl) handler.connectionFactory)
+                .listsWithoutConnection())
+        {
+            return (MondrianServerImpl) handler.connectionFactory;
+        }
+        return null;
+    }
+
     // -------------------------------------------------------------------------
     // From this point on, just rowset classess.
 
@@ -1950,9 +1983,15 @@ public enum RowsetDefinition {
             XmlaResponse response, OlapConnection connection, List<Row> rows)
             throws XmlaException, SQLException
         {
-            if (needConnection()) {
-                final XmlaHandler.XmlaExtra extra = getExtra(connection);
-                for (Map<String, Object> ds : extra.getDataSources(connection))
+            if (this.handler.connectionFactory
+                    .getPreConfiguredDiscoverDatasourcesResponse() == null)
+            {
+                final List<Map<String, Object>> dataSources =
+                    connection != null
+                        ? getExtra(connection).getDataSources(connection)
+                        : MondrianServerImpl.withoutCredentials(
+                            fileRepositoryServer(this, handler).getDatabases(null));
+                for (Map<String, Object> ds : dataSources)
                 {
                     Row row = new Row();
                     for (Column column : columns) {
@@ -1977,8 +2016,10 @@ public enum RowsetDefinition {
         protected boolean needConnection() {
             // If the olap connection factory has a pre configured response,
             // we don't need to connect to find metadata. This is good.
+            // Engine .111: nor when the data sources come from datasources.xml.
             return this.handler.connectionFactory
-                       .getPreConfiguredDiscoverDatasourcesResponse() == null;
+                       .getPreConfiguredDiscoverDatasourcesResponse() == null
+                && fileRepositoryServer(this, handler) == null;
         }
 
         protected void setProperty(
@@ -2149,6 +2190,12 @@ public enum RowsetDefinition {
             }
         }
 
+        @Override
+        protected boolean needConnection() {
+            // Engine .111: no catalog is opened for a request naming none.
+            return fileRepositoryServer(this, handler) == null;
+        }
+
         private static final Column PropertyName =
             new Column(
                 "PropertyName",
@@ -2219,17 +2266,28 @@ public enum RowsetDefinition {
 
                 String propertyValue = "";
                 if(propertyDefinition.name().equals(PropertyDefinition.Catalog.name())) {
-                    List<Catalog> catalogs = connection.getOlapCatalogs();
+                    // Engine .111: the names, from datasources.xml when no
+                    // catalog was opened (fileRepositoryServer).
+                    final List<String> catalogs = new ArrayList<String>();
+                    if (connection != null) {
+                        for (Catalog catalog : connection.getOlapCatalogs()) {
+                            catalogs.add(catalog.getName());
+                        }
+                    } else {
+                        catalogs.addAll(
+                            fileRepositoryServer(this, handler)
+                                .getCatalogNames(null));
+                    }
                     if(this.properetyCatalog != null) {
-                        for(Catalog currentCatalog: catalogs) {
-                            if(currentCatalog.getName().equals(this.properetyCatalog)) {
-                                propertyValue = currentCatalog.getName();
+                        for(String currentCatalog: catalogs) {
+                            if(currentCatalog.equals(this.properetyCatalog)) {
+                                propertyValue = currentCatalog;
                                 break;
                             }
                         }
                     }
                     else if(catalogs.size() > 0){
-                        propertyValue = catalogs.get(0).getName();
+                        propertyValue = catalogs.get(0);
                     }
                 }
                 else if (propertyDefinition == PropertyDefinition.ProviderVersion) {
