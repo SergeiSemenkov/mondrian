@@ -202,6 +202,14 @@ public class RolapNativeFilter extends RolapNativeSet {
     if ( filterExprStr == null ) {
       return null;
     }
+    // The SQL joins the fact table, so it returns only members with fact rows. A condition on a
+    // measure that is true for an empty cell (IsEmpty(m), NOT (m > 100)) would lose every member
+    // without facts: Filter(<years>.AllMembers, IsEmpty([Unit Sales])) returned no year where
+    // MDX returns the years without sales (eMondrian .108, 2026-12-12). Such a condition stays in
+    // MDX unless the axis is NON EMPTY, which drops those members anyway.
+    if ( sql.getStoredMeasure() != null && !evaluator.isNonEmpty() && !falseWhenEmpty( filterExpr ) ) {
+      return null;
+    }
 
     // Check to see if evaluator contains a calculated member that can't be
     // expanded. This is necessary due to the SqlConstraintsUtils.
@@ -248,6 +256,54 @@ public class RolapNativeFilter extends RolapNativeSet {
     } finally {
       evaluator.restore( savepoint );
     }
+  }
+
+  /**
+   * Whether {@code exp} is false for a cell whose measures are all empty, as MDX evaluates it: then
+   * the members without fact rows, which the native SQL cannot return, are not in the result
+   * anyway. A comparison of a measure is false on an empty cell (MDX and SQL agree on that),
+   * {@code NOT IsEmpty(m)} is, an AND is when either side is, an OR when both are. Anything else
+   * (IsEmpty, NOT over a comparison, arithmetic, functions) may be true there.
+   */
+  static boolean falseWhenEmpty( Exp exp ) {
+    if ( !( exp instanceof FunCall ) ) {
+      return false;
+    }
+    final FunCall call = (FunCall) exp;
+    final String name = call.getFunName();
+    final Exp[] args = call.getArgs();
+    if ( "AND".equalsIgnoreCase( name ) && args.length == 2 ) {
+      return falseWhenEmpty( args[0] ) || falseWhenEmpty( args[1] );
+    }
+    if ( "OR".equalsIgnoreCase( name ) && args.length == 2 ) {
+      return falseWhenEmpty( args[0] ) && falseWhenEmpty( args[1] );
+    }
+    if ( "()".equals( name ) && args.length == 1 ) {
+      return falseWhenEmpty( args[0] );
+    }
+    if ( "NOT".equalsIgnoreCase( name ) && args.length == 1 ) {
+      Exp arg = args[0];
+      while ( arg instanceof FunCall && "()".equals( ( (FunCall) arg ).getFunName() )
+          && ( (FunCall) arg ).getArgs().length == 1 ) {
+        arg = ( (FunCall) arg ).getArgs()[0];
+      }
+      return arg instanceof FunCall && "IsEmpty".equalsIgnoreCase( ( (FunCall) arg ).getFunName() )
+          && isMeasure( ( (FunCall) arg ).getArgs()[0] );
+    }
+    if ( args.length == 2 && Arrays.asList( "=", "<>", "<", "<=", ">", ">=" ).contains( name ) ) {
+      return ( isMeasure( args[0] ) && isConstantOrMeasure( args[1] ) )
+          || ( isMeasure( args[1] ) && isConstantOrMeasure( args[0] ) );
+    }
+    return false;
+  }
+
+  private static boolean isMeasure( Exp exp ) {
+    return exp instanceof MemberExpr && ( (MemberExpr) exp ).getMember().isMeasure()
+        && !( (MemberExpr) exp ).getMember().isCalculated();
+  }
+
+  private static boolean isConstantOrMeasure( Exp exp ) {
+    return exp instanceof Literal || isMeasure( exp );
   }
 }
 
