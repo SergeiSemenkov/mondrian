@@ -1763,11 +1763,20 @@ public class BuiltinFunTable extends FunTableImpl {
                 return new AbstractBooleanCalc(call, new Calc[] {calc0, calc1})
                 {
                     public boolean evaluateBoolean(Evaluator evaluator) {
+                        final int missesBefore = evaluator.getMissCount();
                         boolean b0 = calc0.evaluateBoolean(evaluator);
-                        // don't short-circuit evaluation if we're evaluating
-                        // the axes; that way, we can combine all measures
-                        // referenced in the AND expression in a single query
-                        if (!evaluator.isEvalAxes() && !b0) {
+                        // While the axes are evaluated, the right operand is
+                        // still evaluated when the left one missed a cell, so
+                        // that every measure the AND expression references is
+                        // requested in one batch. When the left operand was
+                        // answered from cache its value is final and decides
+                        // the result: evaluating the right one too made
+                        // Filter(..., NOT IsEmpty(x) OR <costly>) cost the
+                        // costly operand on every row (eMondrian .107).
+                        if (!b0
+                            && (!evaluator.isEvalAxes()
+                                || evaluator.getMissCount() == missesBefore))
+                        {
                             return false;
                         }
                         boolean b1 = calc1.evaluateBoolean(evaluator);
@@ -1793,11 +1802,20 @@ public class BuiltinFunTable extends FunTableImpl {
                 return new AbstractBooleanCalc(call, new Calc[] {calc0, calc1})
                 {
                     public boolean evaluateBoolean(Evaluator evaluator) {
+                        final int missesBefore = evaluator.getMissCount();
                         boolean b0 = calc0.evaluateBoolean(evaluator);
-                        // don't short-circuit evaluation if we're evaluating
-                        // the axes; that way, we can combine all measures
-                        // referenced in the OR expression in a single query
-                        if (!evaluator.isEvalAxes() && b0) {
+                        // While the axes are evaluated, the right operand is
+                        // still evaluated when the left one missed a cell, so
+                        // that every measure the OR expression references is
+                        // requested in one batch. When the left operand was
+                        // answered from cache its value is final and decides
+                        // the result: evaluating the right one too made
+                        // Filter(..., NOT IsEmpty(x) OR <costly>) cost the
+                        // costly operand on every row (eMondrian .107).
+                        if (b0
+                            && (!evaluator.isEvalAxes()
+                                || evaluator.getMissCount() == missesBefore))
+                        {
                             return true;
                         }
                         boolean b1 = calc1.evaluateBoolean(evaluator);
