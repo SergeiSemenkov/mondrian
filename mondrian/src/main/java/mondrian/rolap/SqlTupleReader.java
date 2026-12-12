@@ -987,8 +987,19 @@ public class SqlTupleReader implements TupleReader {
 
       final Collection<RolapCube> baseCubes =
         getBaseCubeCollection( query );
+      // Engine .110: the fact tables of the cubes whose measures the query reads, as before
+      // MONDRIAN-1599 (2016), which switched this read to every base cube of the virtual cube to
+      // group targets across non-joining cubes. On a virtual cube of eleven base cubes a Year x
+      // Month axis became a UNION DISTINCT of eleven fact tables for every visual, whatever its
+      // measures (0.6-2.0 s against 3 ms; Wechsler, BI01, 2026-12-12). The targets were grouped
+      // with the same preference (getTargetToCubeMap): the query's cubes, and all base cubes only
+      // when none of the query's cubes joins them.
       Collection<RolapCube> fullyJoiningBaseCubes =
-        getFullyJoiningBaseCubes( baseCubes, targetGroup );
+        getFullyJoiningBaseCubes( queryBaseCubes( query ), targetGroup );
+      if ( fullyJoiningBaseCubes.isEmpty() ) {
+        fullyJoiningBaseCubes =
+          getFullyJoiningBaseCubes( baseCubes, targetGroup );
+      }
       if ( fullyJoiningBaseCubes.size() == 0 ) {
         return sqlForEmptyTuple( dataSource, baseCubes );
       }
@@ -1185,6 +1196,19 @@ public class SqlTupleReader implements TupleReader {
           cubes.add( baseCube );
         }
       }
+    }
+    return cubes;
+  }
+
+  /**
+   * The base cubes of the measures the query reads (SqlContextConstraint.isValidContext, including
+   * the stored measures inside its calculated ones), in the fixed order of getBaseCubeCollection;
+   * empty when native evaluation did not record them.
+   */
+  private static Collection<RolapCube> queryBaseCubes( final Query query ) {
+    Set<RolapCube> cubes = new TreeSet<>( new RolapCube.CubeComparator() );
+    if ( query.getBaseCubes() != null ) {
+      cubes.addAll( query.getBaseCubes() );
     }
     return cubes;
   }
