@@ -72,6 +72,17 @@ public class RolapNativeFilter extends RolapNativeSet {
       return mustJoin.get() || ( getEvaluator().isNonEmpty() && super.isJoinRequired() );
     }
 
+    /**
+     * An aggregate table only when the filter joins the fact table. A condition on no measure
+     * (FILTER(VALUES(Year), TRUE()), 1 = 1, a key test) reads the level from its dimension table;
+     * from an aggregate table it got only the members with facts, so on FoodMart a year without
+     * sales was lost (Power BI Tests on .40, engine .109).
+     */
+    @Override
+    public boolean supportsAggTables() {
+      return isJoinRequired() && super.supportsAggTables();
+    }
+
     public void addConstraint( SqlQuery sqlQuery, RolapCube baseCube, AggStar aggStar ) {
       // Use aggregate table to generate filter condition
       RolapNativeSql sql = new RolapNativeSql( sqlQuery, aggStar, getEvaluator(), args[0].getLevel() );
