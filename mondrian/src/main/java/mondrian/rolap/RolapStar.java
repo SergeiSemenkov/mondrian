@@ -904,6 +904,16 @@ public class RolapStar {
          */
         private MondrianDef.Expression factColumnExpression;
 
+        /**
+         * The fact table's copy of this level attribute's name column
+         * ({@code AttributeMapping factNameColumn}), or null; and the name of
+         * the dimension column it copies ({@code NameColumn columnName}), which
+         * the level reads as its name or caption. See
+         * {@code SqlTupleReader.factMappedLevels}.
+         */
+        private MondrianDef.Expression factNameExpression;
+        private String factNameOf;
+
         private Column(
             String name,
             Table table,
@@ -1117,6 +1127,21 @@ public class RolapStar {
          */
         void setFactColumnExpression(MondrianDef.Expression factColumnExpression) {
             this.factColumnExpression = factColumnExpression;
+        }
+
+        /** See the field {@code factNameExpression}; null without a mapping. */
+        public MondrianDef.Expression getFactNameExpression() {
+            return factNameExpression;
+        }
+
+        /** The dimension column {@link #getFactNameExpression()} copies. */
+        public String getFactNameOf() {
+            return factNameOf;
+        }
+
+        void setFactNameMapping(MondrianDef.Expression expression, String of) {
+            this.factNameExpression = expression;
+            this.factNameOf = of;
         }
 
         /**
@@ -1691,9 +1716,57 @@ public class RolapStar {
                     column.setFactColumnExpression(
                         new MondrianDef.Column(
                             factTable.getAlias(), mapping.factColumn));
+                    // The attribute's name column, when the fact carries it
+                    // too: lets a native member read take the name or caption
+                    // from the fact (SqlTupleReader.factMappedLevels) instead
+                    // of joining, and a constraint on the name test it there.
+                    final String nameOf =
+                        attributeNameColumn(xmlDimension, attributeName);
+                    if (mapping.factNameColumn != null && nameOf != null) {
+                        final MondrianDef.Column factName =
+                            new MondrianDef.Column(
+                                factTable.getAlias(), mapping.factNameColumn);
+                        column.setFactNameMapping(factName, nameOf);
+                        final Column nameColumn = column.getNameColumn();
+                        if (nameColumn != null
+                            && nameColumn.getExpression()
+                                instanceof MondrianDef.Column
+                            && nameOf.equals(
+                                ((MondrianDef.Column) nameColumn.getExpression())
+                                    .name))
+                        {
+                            nameColumn.setFactColumnExpression(factName);
+                        }
+                    }
                     return;
                 }
             }
+        }
+
+        /**
+         * The {@code NameColumn columnName} of the attribute {@code name} of a
+         * private {@code Dimension}, or null (none, or a usage of a shared
+         * dimension, whose attributes this does not look up).
+         */
+        private String attributeNameColumn(
+            MondrianDef.CubeDimension xmlDimension, String name)
+        {
+            if (!(xmlDimension instanceof MondrianDef.Dimension)) {
+                return null;
+            }
+            final MondrianDef.DimensionAttribute[] attributes =
+                ((MondrianDef.Dimension) xmlDimension).Attributes;
+            if (attributes == null) {
+                return null;
+            }
+            for (MondrianDef.DimensionAttribute attribute : attributes) {
+                if (name.equals(attribute.name)) {
+                    return attribute.nameColumn == null
+                        ? null
+                        : attribute.nameColumn.columnName;
+                }
+            }
+            return null;
         }
 
         private Column makeColumnForLevelExpr(

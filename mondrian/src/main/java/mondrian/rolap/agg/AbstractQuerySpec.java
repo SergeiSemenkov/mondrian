@@ -448,10 +448,19 @@ public abstract class AbstractQuerySpec implements QuerySpec {
      */
     protected void extraPredicates(SqlQuery sqlQuery) {
         List<StarPredicate> predicateList = getPredicateList();
-        for (StarPredicate predicate : predicateList) {
+        for (StarPredicate original : predicateList) {
+            // Mapped columns test the fact's own column, as addColumn reads
+            // it, rather than join their dimension table for the predicate.
+            final StarPredicate predicate =
+                original instanceof TupleSubqueryPredicate
+                    ? original
+                    : FactColumnPredicates.onFact(original);
             for (RolapStar.Column column
                 : predicate.getConstrainedColumnList())
             {
+                if (FactColumnPredicates.isOnFact(column)) {
+                    continue;
+                }
                 final RolapStar.Table table = column.getTable();
                 table.addToFrom(sqlQuery, false, true);
             }

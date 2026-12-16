@@ -382,6 +382,19 @@ public class SqlContextConstraint
         if (!isJoinRequired() && !factTableInFrom(sqlQuery, baseCube, aggStar, level)) {
             return;
         }
+        if (aggStar == null && level instanceof RolapCubeLevel) {
+            // The members are read from the fact table's own columns
+            // (SqlTupleReader.factMappedLevels): nothing selects from the
+            // level's table, so joining it would only cost the join.
+            final RolapStar.Column column =
+                ((RolapCubeLevel) level).getBaseStarKeyColumn(baseCube);
+            if (column != null && column.getTable() != null) {
+                final String alias = column.getTable().getAlias();
+                if (sqlQuery.isReadFromFact(alias) && !sqlQuery.hasFromAlias(alias)) {
+                    return;
+                }
+            }
+        }
         SqlConstraintUtils.joinLevelTableToFactTable(
             sqlQuery, baseCube, aggStar, evaluator, (RolapCubeLevel)level);
     }

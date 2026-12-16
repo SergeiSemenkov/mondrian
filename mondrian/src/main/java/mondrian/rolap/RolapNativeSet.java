@@ -160,13 +160,17 @@ public abstract class RolapNativeSet extends RolapNative {
             // Ensure the fact table and any constrained dimension tables are
             // present in FROM/JOIN before rendering predicate SQL.
             baseCube.getStar().getFactTable().addToFrom( sqlQuery, false, true );
+            // Mapped columns on the fact itself (AttributeMapping): no join
+            // to their dimension table only to test the subselect.
+            predicate =
+              mondrian.rolap.agg.FactColumnPredicates.onFact( subcubePredicate );
             for ( RolapStar.Column column
-              : subcubePredicate.getConstrainedColumnList() ) {
-              if ( column != null ) {
+              : predicate.getConstrainedColumnList() ) {
+              if ( column != null
+                && !mondrian.rolap.agg.FactColumnPredicates.isOnFact( column ) ) {
                 column.getTable().addToFrom( sqlQuery, false, true );
               }
             }
-            predicate = subcubePredicate;
           }
 
           final StringBuilder buf = new StringBuilder();

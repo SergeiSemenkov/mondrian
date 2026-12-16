@@ -1240,6 +1240,101 @@ public class SqlTupleReader implements TupleReader {
     DataSource dataSource,
     RolapCube baseCube,
     WhichSelect whichSelect, List<TargetBase> targetGroup ) {
+    Evaluator evaluator = getEvaluator( constraint );
+    AggStar aggStar = chooseAggStar( constraint, evaluator, baseCube );
+
+    // The context behind the constraint (a Descendants read hands it on), and
+    // a regular cube's read may come with no base cube: the context's own.
+    final SqlContextConstraint context = contextOf( constraint );
+    final Evaluator contextEvaluator = context == null ? null : context.getEvaluator();
+    final RolapCube factCube = baseCube != null
+      ? baseCube
+      : contextEvaluator != null && contextEvaluator.getCube() instanceof RolapCube
+        ? (RolapCube) contextEvaluator.getCube() : null;
+    final boolean mappedRead = aggStar == null && context != null
+      && factCube != null && !factCube.isVirtual() && factCube.getStar() != null
+      && allFactMapped( targetGroup, factCube );
+    if ( mappedRead && baseCube == null && context.isJoinRequired() ) {
+      // A context that needs the join adds the fact table first, but only
+      // through baseCube, which this read does not have.
+      return buildSelectForLevels(
+        dataSource, baseCube, whichSelect, targetGroup, aggStar, factCube ).toSqlAndTypes();
+    }
+    SqlQuery sqlQuery = buildSelectForLevels(
+      dataSource, baseCube, whichSelect, targetGroup, aggStar, null );
+    if ( mappedRead
+      && !context.isJoinRequired()
+      && sqlQuery.hasFromAlias( factCube.getStar().getFactTable().getAlias() ) ) {
+      // The constraint put the fact table in only after the levels were
+      // selected from their dimension tables (a NON EMPTY, TopCount or Filter
+      // whose context needs no join, the HAVING or ORDER BY on a measure needs
+      // it). Built again with the constraint first, as a context that needs
+      // the join is, the levels see the fact table and can be read from its
+      // mapped columns (factMappedLevels) without joining their tables.
+      sqlQuery = buildSelectForLevels(
+        dataSource, baseCube, whichSelect, targetGroup, aggStar, factCube );
+    }
+    return sqlQuery.toSqlAndTypes();
+  }
+
+  /** The context constraint of {@code constraint}: itself, or the one a {@link DescendantsConstraint} hands on. */
+  private static SqlContextConstraint contextOf( TupleConstraint constraint ) {
+    if ( constraint instanceof SqlContextConstraint ) {
+      return (SqlContextConstraint) constraint;
+    }
+    if ( constraint instanceof DescendantsConstraint
+      && ( (DescendantsConstraint) constraint ).mcc instanceof SqlContextConstraint ) {
+      return (SqlContextConstraint) ( (DescendantsConstraint) constraint ).mcc;
+    }
+    return null;
+  }
+
+  /**
+   * Whether every target level read by SQL can be read from the fact table ({@link #factMappedLevels}), so building
+   * the query with the fact table first reads none of them from a dimension table.
+   */
+  private static boolean allFactMapped( List<TargetBase> targetGroup, RolapCube baseCube ) {
+    boolean any = false;
+    for ( TargetBase target : targetGroup ) {
+      if ( target.getSrcMembers() != null ) {
+        continue;
+      }
+      final RolapLevel level = target.getLevel();
+      if ( level.isAll() ) {
+        continue;
+      }
+      final RolapLevel[] cubeLevels = cubeLevels( level.getHierarchy(), baseCube );
+      if ( cubeLevels == null || factMappedLevels( cubeLevels, level.getDepth() ) == null ) {
+        return false;
+      }
+      any = true;
+    }
+    return any;
+  }
+
+  /**
+   * The levels of {@code hierarchy} as {@code baseCube} has them, which carry the star columns: a native member read
+   * may name the shared hierarchy's own levels ({@code NON EMPTY <level>.Members}). Null when there are none.
+   */
+  private static RolapLevel[] cubeLevels( RolapHierarchy hierarchy, RolapCube baseCube ) {
+    if ( hierarchy instanceof RolapCubeHierarchy
+      && ( baseCube == null || ( (RolapCubeHierarchy) hierarchy ).getCube().equals( baseCube ) ) ) {
+      return (RolapLevel[]) hierarchy.getLevels();
+    }
+    if ( baseCube == null ) {
+      return null;
+    }
+    final RolapHierarchy cubeHierarchy = baseCube.findBaseCubeHierarchy( hierarchy );
+    return cubeHierarchy instanceof RolapCubeHierarchy
+      ? (RolapLevel[]) cubeHierarchy.getLevels()
+      : null;
+  }
+
+  private SqlQuery buildSelectForLevels(
+    DataSource dataSource,
+    RolapCube baseCube,
+    WhichSelect whichSelect, List<TargetBase> targetGroup,
+    AggStar aggStar, RolapCube factFirst ) {
     String s =
       "while generating query to retrieve members of level(s) " + targets;
 
@@ -1247,13 +1342,14 @@ public class SqlTupleReader implements TupleReader {
     SqlQuery sqlQuery = SqlQuery.newQuery( dataSource, s );
     sqlQuery.setAllowHints( allowHints );
 
-
-    Evaluator evaluator = getEvaluator( constraint );
-    AggStar aggStar = chooseAggStar( constraint, evaluator, baseCube );
-
     // Add constraints at first to ensure that level tables are added last
     boolean prependConstraint = false;
-    if (constraint instanceof SqlContextConstraint && ((SqlContextConstraint) constraint).isJoinRequired()) {
+    if ( factFirst != null ) {
+      // generateSelectForLevels: the fact table first, then the constraint.
+      factFirst.getStar().getFactTable().addToFrom(sqlQuery, false, false);
+      prependConstraint = true;
+      constraint.addConstraint( sqlQuery, baseCube, aggStar );
+    } else if (constraint instanceof SqlContextConstraint && ((SqlContextConstraint) constraint).isJoinRequired()) {
       if(aggStar != null) {
         aggStar.getFactTable().addToFrom(sqlQuery, false, false);
         prependConstraint = true;
@@ -1285,7 +1381,7 @@ public class SqlTupleReader implements TupleReader {
       constraint.addConstraint( sqlQuery, baseCube, aggStar );
     }
 
-    return sqlQuery.toSqlAndTypes();
+    return sqlQuery;
   }
 
   private boolean targetIsOnBaseCube( TargetBase target, RolapCube baseCube ) {
@@ -1343,9 +1439,36 @@ public class SqlTupleReader implements TupleReader {
     boolean needsGroupBy =
       RolapUtil.isGroupByNeeded( hierarchy, levels, levelDepth );
 
+    final RolapLevel[] cubeLevels =
+      aggStar == null ? cubeLevels( hierarchy, baseCube ) : null;
+    RolapStar.Column[] factMapped =
+      cubeLevels == null ? null : factMappedLevels( cubeLevels, levelDepth );
+    if ( factMapped != null ) {
+      for ( RolapStar.Column column : factMapped ) {
+        if ( column != null
+          && !sqlQuery.hasFromAlias( column.getFactColumnExpression().getTableAlias() ) ) {
+          // A read of the level's members alone (no data test) stays on the
+          // dimension table.
+          factMapped = null;
+          break;
+        }
+      }
+    }
+    if ( factMapped != null ) {
+      // Fact rows repeat every member: always group.
+      needsGroupBy = true;
+    }
+
     for ( int i = 0; i <= levelDepth; i++ ) {
       RolapLevel currLevel = levels[ i ];
       if ( currLevel.isAll() ) {
+        continue;
+      }
+
+      if ( factMapped != null ) {
+        addFactMappedLevelSql(
+          sqlQuery, (RolapCubeLevel) cubeLevels[ i ], factMapped[ i ], baseCube,
+          whichSelect );
         continue;
       }
 
@@ -1500,6 +1623,105 @@ public class SqlTupleReader implements TupleReader {
           }
         }
       }
+    }
+  }
+
+  /**
+   * The star key columns of levels {@code 0..levelDepth} when every one of them can be read from the fact table
+   * alone, else null.
+   *
+   * <p>A native member read that tests members for data (NON EMPTY, TopCount, Order, Filter) has the fact table in
+   * its FROM already, and selected the member from the dimension table joined to it. When each level's key has an
+   * {@code AttributeMapping}, and its name a {@code factNameColumn}, the fact holds everything the member needs, so the
+   * dimension table and its join are left out: on a star whose dimensions are large tables or views (OnTime: views
+   * grouping 182M rows) that join is most of the query.
+   *
+   * <p>Only the plain shape qualifies: no parent-child level, no ordinal column, and no caption or property other
+   * than the key and the attribute's name column. Any level that does not qualify keeps the whole hierarchy on the
+   * dimension table, as before. {@code levels} are the cube's ({@link #cubeLevels}); the caller also requires the
+   * fact table in the FROM, so a read of a level's members alone (no data test) stays on the dimension table.
+   */
+  static RolapStar.Column[] factMappedLevels(
+    RolapLevel[] levels, int levelDepth ) {
+    final RolapStar.Column[] columns = new RolapStar.Column[ levelDepth + 1 ];
+    boolean any = false;
+    for ( int i = 0; i <= levelDepth; i++ ) {
+      final RolapLevel level = levels[ i ];
+      if ( level.isAll() ) {
+        continue;
+      }
+      if ( !( level instanceof RolapCubeLevel )
+        || level.isParentChild()
+        || level.hasOrdinalExp() ) {
+        return null;
+      }
+      final RolapStar.Column column = ( (RolapCubeLevel) level ).getStarKeyColumn();
+      if ( column == null || column.getFactColumnExpression() == null ) {
+        return null;
+      }
+      if ( level.getCaptionExp() != null && !isFactName( level.getCaptionExp(), column ) ) {
+        return null;
+      }
+      for ( RolapProperty property : level.getProperties() ) {
+        final MondrianDef.Expression exp = property.getExp();
+        if ( exp == null || exp.equals( level.getKeyExp() ) || isFactName( exp, column ) ) {
+          continue;
+        }
+        return null;
+      }
+      columns[ i ] = column;
+      any = true;
+    }
+    return any ? columns : null;
+  }
+
+  /**
+   * Whether {@code exp} is the attribute's name column whose fact copy {@code column} records
+   * ({@code AttributeMapping factNameColumn}).
+   */
+  static boolean isFactName( MondrianDef.Expression exp, RolapStar.Column column ) {
+    return column.getFactNameExpression() != null
+      && exp instanceof MondrianDef.Column
+      && column.getFactNameOf().equals( ( (MondrianDef.Column) exp ).name );
+  }
+
+  /**
+   * Selects one level of a {@link #factMappedLevels} read from the fact table: the key, the caption, then each
+   * property (name and caption from {@code factNameColumn}), in the order {@link #addLevelMemberSql} selects them
+   * from the dimension table, so
+   * the reader sees the same columns. A NULL key is a fact row with no member of this level (the join dropped it),
+   * so it is filtered out.
+   */
+  private void addFactMappedLevelSql(
+    SqlQuery sqlQuery, RolapCubeLevel level, RolapStar.Column column, RolapCube baseCube,
+    WhichSelect whichSelect ) {
+    final String keySql = column.getFactColumnExpression().getExpression( sqlQuery );
+    sqlQuery.markReadFromFact( column.getTable().getAlias() );
+    final String keyAlias = sqlQuery.addSelect( keySql, level.getInternalType() );
+    sqlQuery.addGroupBy( keySql, keyAlias );
+    sqlQuery.addWhere( keySql + " is not null" );
+    if ( level.getCaptionExp() != null ) {
+      final String captionSql = column.getFactNameExpression().getExpression( sqlQuery );
+      final String captionAlias = sqlQuery.addSelect( captionSql, null );
+      sqlQuery.addGroupBy( captionSql, captionAlias );
+    }
+    if ( whichSelect == WhichSelect.ONLY ) {
+      sqlQuery.addOrderBy( keySql, keyAlias, true, false, true, true );
+    }
+
+    constraint.addLevelConstraint( sqlQuery, baseCube, null, level );
+
+    for ( RolapProperty property : level.getProperties() ) {
+      final MondrianDef.Expression exp = property.getExp();
+      final String propSql;
+      if ( exp == null || exp.equals( level.getKeyExp() ) ) {
+        propSql = keySql;
+      } else {
+        propSql = column.getFactNameExpression().getExpression( sqlQuery );
+      }
+      final String propAlias =
+        sqlQuery.addSelect( propSql, property.getType().getInternalType() );
+      sqlQuery.addGroupBy( propSql, propAlias );
     }
   }
 

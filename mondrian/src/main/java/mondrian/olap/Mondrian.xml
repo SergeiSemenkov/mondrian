@@ -2837,6 +2837,25 @@ Revision is $Id$
                 Name of the column on the cube's fact table that holds
                 the same values as the named attribute's key column for
                 every row joining to it.
+
+                A query that reads which members have data (NON EMPTY,
+                TopCount, Order, Filter evaluated in SQL) selects the member
+                from this column and joins no dimension table when every
+                level it reads is mapped (with factNameColumn where the level
+                has a name column). It then also requires that every
+                non-null value of this column is a key in the dimension
+                table: a value without a dimension row would become a member,
+                where the join used to drop the row. A NULL here means the
+                row has no member of this attribute.
+            </Doc>
+        </Attribute>
+        <Attribute name="factNameColumn" required="false">
+            <Doc>
+                Name of the column on the cube's fact table that holds the
+                same values as the level's name column (its NameColumn or
+                nameColumn) for every row joining to it. Optional; without
+                it a member read that needs the name joins the dimension
+                table.
             </Doc>
         </Attribute>
     </Element>

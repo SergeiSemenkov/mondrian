@@ -103,6 +103,10 @@ public class SqlQuery {
      */
     private final List<String> fromAliases;
 
+    /** Aliases of dimension tables whose members this query reads from the fact. */
+    private final java.util.Set<String> readFromFact =
+        new java.util.HashSet<String>();
+
     /** The SQL dialect this query is to be generated in. */
     private final Dialect dialect;
 
@@ -558,6 +562,21 @@ public class SqlQuery {
      */
     public boolean hasFromAlias(String alias) {
         return alias != null && fromAliases.contains(alias);
+    }
+
+    /**
+     * Records that this query reads the members of the dimension table under
+     * {@code alias} from equal-valued columns of the fact table
+     * (AttributeMapping), so that table need not be joined to the fact table
+     * to tie the members to the fact rows. See SqlTupleReader.factMappedLevels.
+     */
+    public void markReadFromFact(String alias) {
+        readFromFact.add(alias);
+    }
+
+    /** Whether {@link #markReadFromFact} recorded {@code alias}. */
+    public boolean isReadFromFact(String alias) {
+        return alias != null && readFromFact.contains(alias);
     }
 
     public void addWhere(

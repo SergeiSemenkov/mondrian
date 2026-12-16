@@ -629,6 +629,22 @@ RME is this right
             return sqlQuery.toSqlAndTypes();
         }
 
+        if (aggStar == null && level instanceof RolapCubeLevel) {
+            final RolapStar.Column[] mapped =
+                SqlTupleReader.factMappedLevels(new RolapLevel[] {level}, 0);
+            if (mapped != null
+                && sqlQuery.hasFromAlias(
+                    mapped[0].getFactColumnExpression().getTableAlias()))
+            {
+                // The non-empty context put the fact table in, and the level
+                // is mapped onto it: read the children from the fact's own
+                // columns, as SqlTupleReader.factMappedLevels does for a
+                // native member read, without joining the level's table.
+                return makeFactMappedChildSql(
+                    sqlQuery, (RolapCubeLevel) level, mapped[0], constraint);
+            }
+        }
+
         // in non empty mode the level table must be joined to the fact
         // table
         // place fact table first in a query
@@ -715,6 +731,44 @@ RME is this right
                     sqlQuery.addGroupBy(s, alias);
                 }
             }
+        }
+        return sqlQuery.toSqlAndTypes();
+    }
+
+    /**
+     * The children query of {@link #makeChildMemberSql} read from the fact
+     * table: key, caption, then each property, in the order that method
+     * selects them from the dimension table. A NULL key is a fact row with no
+     * member of the level, which the join used to drop.
+     */
+    private Pair<String, List<SqlStatement.Type>> makeFactMappedChildSql(
+        SqlQuery sqlQuery,
+        RolapCubeLevel level,
+        RolapStar.Column column,
+        MemberChildrenConstraint constraint)
+    {
+        final String q =
+            column.getFactColumnExpression().getExpression(sqlQuery);
+        sqlQuery.markReadFromFact(column.getTable().getAlias());
+        constraint.addLevelConstraint(sqlQuery, null, null, level);
+        final String idAlias = sqlQuery.addSelect(q, level.getInternalType());
+        sqlQuery.addGroupBy(q, idAlias);
+        sqlQuery.addWhere(q + " is not null");
+        if (level.hasCaptionColumn()) {
+            final String captionSql =
+                column.getFactNameExpression().getExpression(sqlQuery);
+            final String captionAlias = sqlQuery.addSelect(captionSql, null);
+            sqlQuery.addGroupBy(captionSql, captionAlias);
+        }
+        sqlQuery.addOrderBy(q, idAlias, true, false, true, true);
+        for (RolapProperty property : level.getProperties()) {
+            final MondrianDef.Expression exp = property.getExp();
+            final String s = exp == null || exp.equals(level.getKeyExp())
+                ? q
+                : column.getFactNameExpression().getExpression(sqlQuery);
+            final String alias =
+                sqlQuery.addSelect(s, property.getType().getInternalType());
+            sqlQuery.addGroupBy(s, alias);
         }
         return sqlQuery.toSqlAndTypes();
     }
