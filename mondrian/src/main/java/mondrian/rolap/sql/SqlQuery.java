@@ -574,6 +574,20 @@ public class SqlQuery {
         readFromFact.add(alias);
     }
 
+    private final java.util.Set<String> whereOnce =
+        new java.util.HashSet<String>();
+
+    /**
+     * Adds {@code condition} to the WHERE clause unless this method already
+     * added it: a gate several columns may ask for (an AttributeMapping
+     * nullMember's foreign key NOT NULL) goes in once.
+     */
+    public void addWhereOnce(String condition) {
+        if (whereOnce.add(condition)) {
+            addWhere(condition);
+        }
+    }
+
     /** Whether {@link #markReadFromFact} recorded {@code alias}. */
     public boolean isReadFromFact(String alias) {
         return alias != null && readFromFact.contains(alias);

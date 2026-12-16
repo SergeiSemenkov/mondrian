@@ -1694,7 +1694,7 @@ public class SqlTupleReader implements TupleReader {
    */
   static void addFactRowGate( SqlQuery sqlQuery, RolapStar.Column column, String keySql ) {
     if ( column.isFactNullMember() ) {
-      sqlQuery.addWhere( column.getFactForeignKey().getExpression( sqlQuery ) + " is not null" );
+      sqlQuery.addWhereOnce( column.getFactForeignKey().getExpression( sqlQuery ) + " is not null" );
     } else {
       sqlQuery.addWhere( keySql + " is not null" );
     }

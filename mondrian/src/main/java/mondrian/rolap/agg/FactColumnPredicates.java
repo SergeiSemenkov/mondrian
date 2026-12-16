@@ -64,10 +64,9 @@ public final class FactColumnPredicates {
             StarColumnPredicate columnPredicate = (StarColumnPredicate) predicate;
             RolapStar.Column column = columnPredicate.getConstrainedColumn();
             if (column == null || column.getFactColumnExpression() == null
-                || column.isFactNullMember())
+                || column.isFactNullMember()
+                    && column.getFactForeignKey() == null)
             {
-                // nullMember: a NULL copy is the #null member and also a row
-                // the join drops; the predicate keeps the join.
                 return predicate;
             }
             for (RolapStar.Column constrained : predicate.getConstrainedColumnList()) {
@@ -99,6 +98,14 @@ public final class FactColumnPredicates {
 
         @Override
         public String generateExprString(SqlQuery query) {
+            if (original.isFactNullMember()) {
+                // A NULL copy is the #null member or a row with no dimension
+                // row; the foreign key NOT NULL keeps the join's rows, so a
+                // predicate on the copy, IS NULL included, stays exact.
+                query.addWhereOnce(
+                    original.getFactForeignKey().getExpression(query)
+                        + " is not null");
+            }
             return original.getFactColumnExpression().getExpression(query);
         }
     }

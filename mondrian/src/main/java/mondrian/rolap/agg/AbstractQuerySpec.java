@@ -129,7 +129,7 @@ public abstract class AbstractQuerySpec implements QuerySpec {
      */
     static void addNullMemberGate(RolapStar.Column column, SqlQuery sqlQuery) {
         if (column.isFactNullMember() && column.getFactForeignKey() != null) {
-            sqlQuery.addWhere(
+            sqlQuery.addWhereOnce(
                 column.getFactForeignKey().getExpression(sqlQuery)
                     + " is not null");
         }

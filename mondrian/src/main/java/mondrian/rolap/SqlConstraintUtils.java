@@ -495,9 +495,7 @@ public class SqlConstraintUtils {
     if ( factExpr == null ) {
       return false;
     }
-    if ( column.isFactNullMember() ) {
-      // A NULL copy is the #null member, but also a row with no dimension
-      // row: a predicate on the copy could not tell them apart. Keep the join.
+    if ( column.isFactNullMember() && column.getFactForeignKey() == null ) {
       return false;
     }
     String alias = factExpr.getTableAlias();
@@ -510,7 +508,18 @@ public class SqlConstraintUtils {
         ? null
         : star.getFactTable().getAlias();
     }
-    return sqlQuery.hasFromAlias( alias );
+    if ( !sqlQuery.hasFromAlias( alias ) ) {
+      return false;
+    }
+    if ( column.isFactNullMember() ) {
+      // A NULL copy is the #null member or a row with no dimension row. The
+      // foreign key NOT NULL keeps exactly the rows the join kept, for the
+      // whole statement as the join did, so the predicate on the copy is
+      // exact, a test for the #null member included.
+      sqlQuery.addWhereOnce(
+        column.getFactForeignKey().getExpression( sqlQuery ) + " is not null" );
+    }
+    return true;
   }
 
   /**
