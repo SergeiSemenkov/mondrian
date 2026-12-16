@@ -110,7 +110,7 @@ public class SchemaValidator {
         "description", "dependsOnLevelValue");
 
     private static final Set<String> ATTRIBUTE_MAPPING_ATTRS = Set.of(
-        "attribute", "factColumn", "factNameColumn");
+        "attribute", "factColumn", "factNameColumn", "nullMember");
 
     private static final Set<String> VIRTUAL_CUBE_DIMENSION_ATTRS = Set.of(
         "name", "cubeName", "caption", "description", "visible", "usagePrefix",

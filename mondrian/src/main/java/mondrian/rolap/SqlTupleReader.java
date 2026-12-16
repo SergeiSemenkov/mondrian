@@ -1636,9 +1636,10 @@ public class SqlTupleReader implements TupleReader {
    * dimension table and its join are left out: on a star whose dimensions are large tables or views (OnTime: views
    * grouping 182M rows) that join is most of the query.
    *
-   * <p>Only the plain shape qualifies: no parent-child level, no ordinal column, and no caption or property other
-   * than the key and the attribute's name column. Any level that does not qualify keeps the whole hierarchy on the
-   * dimension table, as before. {@code levels} are the cube's ({@link #cubeLevels}); the caller also requires the
+   * <p>Only the plain shape qualifies: no parent-child level, no ordinal column, and no caption or property that is
+   * not the key or a column the fact copies (a mapped attribute's key or name column, {@link
+   * RolapStar.Column#getFactCopy}): a property from an unmapped attribute keeps the hierarchy on the dimension.
+   * Any level that does not qualify keeps the whole hierarchy on the dimension table, as before. {@code levels} are the cube's ({@link #cubeLevels}); the caller also requires the
    * fact table in the FROM, so a read of a level's members alone (no data test) stays on the dimension table.
    */
   static RolapStar.Column[] factMappedLevels(
@@ -1657,6 +1658,9 @@ public class SqlTupleReader implements TupleReader {
       }
       final RolapStar.Column column = ( (RolapCubeLevel) level ).getStarKeyColumn();
       if ( column == null || column.getFactColumnExpression() == null ) {
+        return null;
+      }
+      if ( column.isFactNullMember() && column.getFactForeignKey() == null ) {
         return null;
       }
       if ( level.getCaptionExp() != null && !isFactName( level.getCaptionExp(), column ) ) {
@@ -1680,17 +1684,27 @@ public class SqlTupleReader implements TupleReader {
    * ({@code AttributeMapping factNameColumn}).
    */
   static boolean isFactName( MondrianDef.Expression exp, RolapStar.Column column ) {
-    return column.getFactNameExpression() != null
-      && exp instanceof MondrianDef.Column
-      && column.getFactNameOf().equals( ( (MondrianDef.Column) exp ).name );
+    return column.getFactCopy( exp ) != null;
+  }
+
+  /**
+   * Restricts a read of {@code column}'s level from the fact table to the rows the join to its dimension keeps: the
+   * key copy not NULL, or, for {@code nullMember}, the dimension's foreign key not NULL (a NULL copy is then the
+   * #null member).
+   */
+  static void addFactRowGate( SqlQuery sqlQuery, RolapStar.Column column, String keySql ) {
+    if ( column.isFactNullMember() ) {
+      sqlQuery.addWhere( column.getFactForeignKey().getExpression( sqlQuery ) + " is not null" );
+    } else {
+      sqlQuery.addWhere( keySql + " is not null" );
+    }
   }
 
   /**
    * Selects one level of a {@link #factMappedLevels} read from the fact table: the key, the caption, then each
    * property (name and caption from {@code factNameColumn}), in the order {@link #addLevelMemberSql} selects them
-   * from the dimension table, so
-   * the reader sees the same columns. A NULL key is a fact row with no member of this level (the join dropped it),
-   * so it is filtered out.
+   * from the dimension table, so the reader sees the same columns. Rows the join would drop are left out
+   * ({@link #addFactRowGate}).
    */
   private void addFactMappedLevelSql(
     SqlQuery sqlQuery, RolapCubeLevel level, RolapStar.Column column, RolapCube baseCube,
@@ -1699,9 +1713,9 @@ public class SqlTupleReader implements TupleReader {
     sqlQuery.markReadFromFact( column.getTable().getAlias() );
     final String keyAlias = sqlQuery.addSelect( keySql, level.getInternalType() );
     sqlQuery.addGroupBy( keySql, keyAlias );
-    sqlQuery.addWhere( keySql + " is not null" );
+    addFactRowGate( sqlQuery, column, keySql );
     if ( level.getCaptionExp() != null ) {
-      final String captionSql = column.getFactNameExpression().getExpression( sqlQuery );
+      final String captionSql = column.getFactCopy( level.getCaptionExp() ).getExpression( sqlQuery );
       final String captionAlias = sqlQuery.addSelect( captionSql, null );
       sqlQuery.addGroupBy( captionSql, captionAlias );
     }
@@ -1717,7 +1731,7 @@ public class SqlTupleReader implements TupleReader {
       if ( exp == null || exp.equals( level.getKeyExp() ) ) {
         propSql = keySql;
       } else {
-        propSql = column.getFactNameExpression().getExpression( sqlQuery );
+        propSql = column.getFactCopy( exp ).getExpression( sqlQuery );
       }
       final String propAlias =
         sqlQuery.addSelect( propSql, property.getType().getInternalType() );

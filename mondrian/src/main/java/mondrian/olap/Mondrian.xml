@@ -2858,6 +2858,17 @@ Revision is $Id$
                 table.
             </Doc>
         </Attribute>
+        <Attribute name="nullMember" type="Boolean" default="false">
+            <Doc>
+                Whether a NULL in factColumn is the attribute's real #null
+                member (a dimension row whose key is NULL) rather than "no
+                member". With it, every read of the attribute from the fact
+                table, members and cells, also requires the dimension's
+                foreign key on the fact table to be NOT NULL, which is
+                exactly the rows the join keeps, so the answers stay those
+                of the join. Filters on the attribute keep the join.
+            </Doc>
+        </Attribute>
     </Element>
 
     <!-- Define DataItem BEFORE aliases that use class="DataItem" -->

@@ -914,6 +914,17 @@ public class RolapStar {
         private MondrianDef.Expression factNameExpression;
         private String factNameOf;
 
+        /**
+         * Every dimension column the fact table carries a copy of, by the
+         * dimension column's name (each mapped attribute's key and name
+         * columns): a native member read takes a level's properties from
+         * them. Null without a mapping on this column.
+         */
+        private java.util.Map<String, MondrianDef.Expression> factCopies;
+
+        /** {@code AttributeMapping nullMember}: a NULL copy is the #null member. */
+        private boolean factNullMember;
+
         private Column(
             String name,
             Table table,
@@ -1142,6 +1153,70 @@ public class RolapStar {
         void setFactNameMapping(MondrianDef.Expression expression, String of) {
             this.factNameExpression = expression;
             this.factNameOf = of;
+        }
+
+        /**
+         * The fact table's copy of the dimension column {@code exp} (a column
+         * of this column's table that a mapped attribute of the dimension
+         * keys or names by), or null.
+         */
+        public MondrianDef.Expression getFactCopy(MondrianDef.Expression exp) {
+            if (factCopies == null || !(exp instanceof MondrianDef.Column)) {
+                return null;
+            }
+            final MondrianDef.Column c = (MondrianDef.Column) exp;
+            if (c.table != null && table != null
+                && !c.table.equals(table.getAlias()))
+            {
+                return null;
+            }
+            return factCopies.get(c.name);
+        }
+
+        /** See the field {@code factNullMember}. */
+        public boolean isFactNullMember() {
+            return factNullMember;
+        }
+
+        /**
+         * The fact table's side of the join that brings this column's table
+         * to the fact table ({@code fact.fk} in {@code fact.fk = dim.key}),
+         * or null. NOT NULL on it keeps exactly the rows the join keeps when
+         * the fact table has no foreign key without a dimension row, which an
+         * AttributeMapping already requires.
+         */
+        public MondrianDef.Expression getFactForeignKey() {
+            if (table == null) {
+                return null;
+            }
+            final Table fact = getStar().getFactTable();
+            Table t = table;
+            while (t.getParentTable() != null && t.getParentTable() != fact) {
+                t = t.getParentTable();
+            }
+            final Condition condition = t.getJoinCondition();
+            if (t.getParentTable() != fact || condition == null) {
+                return null;
+            }
+            for (MondrianDef.Expression side
+                : new MondrianDef.Expression[] {
+                    condition.getLeft(), condition.getRight()})
+            {
+                if (side instanceof MondrianDef.Column
+                    && fact.getAlias().equals(((MondrianDef.Column) side).table))
+                {
+                    return side;
+                }
+            }
+            return null;
+        }
+
+        void setFactCopies(
+            java.util.Map<String, MondrianDef.Expression> copies,
+            boolean nullMember)
+        {
+            this.factCopies = copies;
+            this.factNullMember = nullMember;
         }
 
         /**
@@ -1716,6 +1791,9 @@ public class RolapStar {
                     column.setFactColumnExpression(
                         new MondrianDef.Column(
                             factTable.getAlias(), mapping.factColumn));
+                    column.setFactCopies(
+                        factCopies(level, xmlDimension, factTable),
+                        Boolean.TRUE.equals(mapping.nullMember));
                     // The attribute's name column, when the fact carries it
                     // too: lets a native member read take the name or caption
                     // from the fact (SqlTupleReader.factMappedLevels) instead
@@ -1736,11 +1814,56 @@ public class RolapStar {
                                     .name))
                         {
                             nameColumn.setFactColumnExpression(factName);
+                            // A constraint on the name tests the copy only
+                            // when NULL cannot mean the #null member.
+                            nameColumn.setFactCopies(
+                                null, Boolean.TRUE.equals(mapping.nullMember));
                         }
                     }
                     return;
                 }
             }
+        }
+
+        /**
+         * The fact copies of {@code level}'s dimension: each mapped
+         * attribute's key column (its {@code factColumn}) and name column
+         * (its {@code factNameColumn}), by the dimension column's name.
+         */
+        private java.util.Map<String, MondrianDef.Expression> factCopies(
+            RolapCubeLevel level,
+            MondrianDef.CubeDimension xmlDimension,
+            RolapStar.Table factTable)
+        {
+            final java.util.Map<String, MondrianDef.Expression> copies =
+                new java.util.HashMap<String, MondrianDef.Expression>();
+            final RolapDimension dimension =
+                level.getDimension().rolapDimension;
+            if (dimension == null) {
+                return copies;
+            }
+            for (MondrianDef.AttributeMapping m
+                : xmlDimension.attributeMappings)
+            {
+                final MondrianDef.DimensionAttribute a =
+                    dimension.findSourceAttribute(m.attribute);
+                if (a == null) {
+                    continue;
+                }
+                if (a.keyColumn != null && a.keyColumn.columnName != null) {
+                    copies.put(
+                        a.keyColumn.columnName,
+                        new MondrianDef.Column(
+                            factTable.getAlias(), m.factColumn));
+                }
+                if (m.factNameColumn != null && a.nameColumn != null) {
+                    copies.put(
+                        a.nameColumn.columnName,
+                        new MondrianDef.Column(
+                            factTable.getAlias(), m.factNameColumn));
+                }
+            }
+            return copies;
         }
 
         /**

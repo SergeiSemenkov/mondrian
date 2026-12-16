@@ -122,6 +122,19 @@ public abstract class AbstractQuerySpec implements QuerySpec {
         return fk.getExpression(sqlQuery);
     }
 
+    /**
+     * For an {@code AttributeMapping nullMember}: the fact copy's NULL is the
+     * #null member, so the rows the join would drop (the dimension's foreign
+     * key NULL) must not reach its cell.
+     */
+    static void addNullMemberGate(RolapStar.Column column, SqlQuery sqlQuery) {
+        if (column.isFactNullMember() && column.getFactForeignKey() != null) {
+            sqlQuery.addWhere(
+                column.getFactForeignKey().getExpression(sqlQuery)
+                    + " is not null");
+        }
+    }
+
     protected void addMeasure(RolapStar.Measure measure, SqlQuery sqlQuery) {
         for (int i = 0, count = getMeasureCount(); i < count; i++) {
             if(measure == getMeasure(i)) {
@@ -152,6 +165,7 @@ public abstract class AbstractQuerySpec implements QuerySpec {
             // expression -- safe only because the mapping's whole contract is
             // that both columns hold identical values for matching rows.
             expr = column.getFactColumnExpression().getExpression(sqlQuery);
+            addNullMemberGate(column, sqlQuery);
         } else {
             table.addToFrom(sqlQuery, false, true);
             expr = column.generateExprString(sqlQuery);
@@ -383,6 +397,7 @@ public abstract class AbstractQuerySpec implements QuerySpec {
                 // The distinct-count path ignored it and always joined.
                 getStar().getFactTable().addToFrom(innerSqlQuery, false, false);
                 expr = column.getFactColumnExpression().getExpression(innerSqlQuery);
+                addNullMemberGate(column, innerSqlQuery);
             } else {
                 table.addToFrom(innerSqlQuery, false, true);
                 expr = column.generateExprString(innerSqlQuery);

@@ -63,7 +63,11 @@ public final class FactColumnPredicates {
         {
             StarColumnPredicate columnPredicate = (StarColumnPredicate) predicate;
             RolapStar.Column column = columnPredicate.getConstrainedColumn();
-            if (column == null || column.getFactColumnExpression() == null) {
+            if (column == null || column.getFactColumnExpression() == null
+                || column.isFactNullMember())
+            {
+                // nullMember: a NULL copy is the #null member and also a row
+                // the join drops; the predicate keeps the join.
                 return predicate;
             }
             for (RolapStar.Column constrained : predicate.getConstrainedColumnList()) {

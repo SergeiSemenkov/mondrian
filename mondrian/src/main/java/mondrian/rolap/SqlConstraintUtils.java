@@ -495,6 +495,11 @@ public class SqlConstraintUtils {
     if ( factExpr == null ) {
       return false;
     }
+    if ( column.isFactNullMember() ) {
+      // A NULL copy is the #null member, but also a row with no dimension
+      // row: a predicate on the copy could not tell them apart. Keep the join.
+      return false;
+    }
     String alias = factExpr.getTableAlias();
     if ( alias == null ) {
       // An expression that names no single table (a view-style <SQL> snippet): fall back to the

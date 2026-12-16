@@ -753,10 +753,10 @@ RME is this right
         constraint.addLevelConstraint(sqlQuery, null, null, level);
         final String idAlias = sqlQuery.addSelect(q, level.getInternalType());
         sqlQuery.addGroupBy(q, idAlias);
-        sqlQuery.addWhere(q + " is not null");
+        SqlTupleReader.addFactRowGate(sqlQuery, column, q);
         if (level.hasCaptionColumn()) {
             final String captionSql =
-                column.getFactNameExpression().getExpression(sqlQuery);
+                column.getFactCopy(level.getCaptionExp()).getExpression(sqlQuery);
             final String captionAlias = sqlQuery.addSelect(captionSql, null);
             sqlQuery.addGroupBy(captionSql, captionAlias);
         }
@@ -765,7 +765,7 @@ RME is this right
             final MondrianDef.Expression exp = property.getExp();
             final String s = exp == null || exp.equals(level.getKeyExp())
                 ? q
-                : column.getFactNameExpression().getExpression(sqlQuery);
+                : column.getFactCopy(exp).getExpression(sqlQuery);
             final String alias =
                 sqlQuery.addSelect(s, property.getType().getInternalType());
             sqlQuery.addGroupBy(s, alias);
