@@ -188,10 +188,24 @@ public abstract class ListPredicate implements StarPredicate {
     }
 
 
+    /**
+     * The text, built once. A subcube predicate's text is part of every cell
+     * lookup's AggregationKey (CellRequest.getSubcubePredicateString), and a
+     * query with nested subselects rebuilt it, children included, for every
+     * cell a NonEmptyCrossJoin or a Filter looked at: 12 of 18 stack samples
+     * of a 56 s query (Wechsler BI01 Kundendashboard, 2026-12-16). The
+     * children never change after construction.
+     */
+    private String text;
+
     public String toString() {
-        final StringBuilder buf = new StringBuilder();
-        describe(buf);
-        return buf.toString();
+        String t = text;
+        if (t == null) {
+            final StringBuilder buf = new StringBuilder();
+            describe(buf);
+            text = t = buf.toString();
+        }
+        return t;
     }
 }
 

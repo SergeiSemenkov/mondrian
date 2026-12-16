@@ -188,6 +188,17 @@ public class ListColumnPredicate extends AbstractColumnPredicate {
         return isEqual;
     }
 
+    /** The text, built once (see ListPredicate's). */
+    private String text;
+
+    public String toString() {
+        String t = text;
+        if (t == null) {
+            text = t = super.toString();
+        }
+        return t;
+    }
+
     public void describe(StringBuilder buf) {
         buf.append("={");
         for (int j = 0; j < children.size(); j++) {

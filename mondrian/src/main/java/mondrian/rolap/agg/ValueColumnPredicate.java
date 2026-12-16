@@ -59,12 +59,18 @@ public class ValueColumnPredicate
      * Laufjahr" = Ja were both "Ja", and the second query of a session got the
      * first one's members and cells (Wechsler BI01, 2026-12-11).
      */
+    private String text;
+
     public String toString() {
-        final RolapStar.Column column = getConstrainedColumn();
-        if (column == null || column.getExpression() == null) {
-            return String.valueOf(value);
+        String t = text;
+        if (t == null) {
+            final RolapStar.Column column = getConstrainedColumn();
+            t = column == null || column.getExpression() == null
+                ? String.valueOf(value)
+                : column.getExpression().getGenericExpression() + "=" + value;
+            text = t;
         }
-        return column.getExpression().getGenericExpression() + "=" + value;
+        return t;
     }
 
     public boolean equalConstraint(StarPredicate that) {
