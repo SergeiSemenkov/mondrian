@@ -1109,6 +1109,19 @@ public class RolapEvaluator implements Evaluator {
     return key;
   }
 
+  /**
+   * A value computed once per query execution under {@code key}, which must not depend on the evaluation context
+   * (the caller's business); null if none yet. Kept with the expression results, for the life of this execution.
+   */
+  public final Object getExecutionValue( Object key ) {
+    return root.getCacheResult( key );
+  }
+
+  /** Keeps {@code value} for {@link #getExecutionValue}. */
+  public final void putExecutionValue( Object key, Object value ) {
+    root.putCacheResult( key, value, true );
+  }
+
   public final Object getCachedResult( ExpCacheDescriptor cacheDescriptor ) {
     // Look up a cached result, and if not present, compute one and add to
     // cache. Use a dummy value to represent nulls.

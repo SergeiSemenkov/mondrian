@@ -1986,8 +1986,8 @@ public class SqlConstraintUtils {
     Set<Member> membersNestedInMeasures = new HashSet<>();
     for ( Member m : measures ) {
       if ( m.isCalculated() ) {
-        Exp exp = m.getExpression();
-        exp.accept( new MemberExtractingVisitor( membersNestedInMeasures, null, false ) );
+        // Remembered per expression: called for every crossjoin of every cell
+        MemberExtractingVisitor.addMembersNamedBy( m, membersNestedInMeasures );
       }
     }
     return membersNestedInMeasures;
