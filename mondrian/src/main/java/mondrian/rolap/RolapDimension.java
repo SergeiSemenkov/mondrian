@@ -395,6 +395,18 @@ class RolapDimension extends DimensionBase {
 
         RolapHierarchy hierarchy = new RolapHierarchy(
                 cube, this, xmlHierarchy, xmlCubeDimension);
+        // The level is the attribute's: an AttributeMapping names it by this
+        // (RolapStar.applyFactColumnMapping). Set on the level, not on
+        // levelDef, whose sourceAttribute would rebind the level's columns.
+        // Without it a mapping reached an attribute hierarchy only through a
+        // user hierarchy level naming the same attribute, so a shared
+        // dimension's DimensionUsage mappings were ignored (Wechsler,
+        // 2026-12-16).
+        for (Level level : hierarchy.getLevels()) {
+            if (!level.isAll()) {
+                ((RolapLevel) level).setSourceAttribute(xmlDimensionAttribute.name);
+            }
+        }
         return hierarchy;
     }
 

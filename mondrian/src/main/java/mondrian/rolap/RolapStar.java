@@ -1721,7 +1721,7 @@ public class RolapStar {
                     // from the fact (SqlTupleReader.factMappedLevels) instead
                     // of joining, and a constraint on the name test it there.
                     final String nameOf =
-                        attributeNameColumn(xmlDimension, attributeName);
+                        attributeNameColumn(level, attributeName);
                     if (mapping.factNameColumn != null && nameOf != null) {
                         final MondrianDef.Column factName =
                             new MondrianDef.Column(
@@ -1744,29 +1744,18 @@ public class RolapStar {
         }
 
         /**
-         * The {@code NameColumn columnName} of the attribute {@code name} of a
-         * private {@code Dimension}, or null (none, or a usage of a shared
-         * dimension, whose attributes this does not look up).
+         * The {@code NameColumn columnName} of the attribute {@code name} of
+         * {@code level}'s dimension, private or shared (a DimensionUsage's
+         * source), or null.
          */
-        private String attributeNameColumn(
-            MondrianDef.CubeDimension xmlDimension, String name)
-        {
-            if (!(xmlDimension instanceof MondrianDef.Dimension)) {
-                return null;
-            }
-            final MondrianDef.DimensionAttribute[] attributes =
-                ((MondrianDef.Dimension) xmlDimension).Attributes;
-            if (attributes == null) {
-                return null;
-            }
-            for (MondrianDef.DimensionAttribute attribute : attributes) {
-                if (name.equals(attribute.name)) {
-                    return attribute.nameColumn == null
-                        ? null
-                        : attribute.nameColumn.columnName;
-                }
-            }
-            return null;
+        private String attributeNameColumn(RolapCubeLevel level, String name) {
+            final RolapDimension dimension =
+                level.getDimension().rolapDimension;
+            final MondrianDef.DimensionAttribute attribute =
+                dimension == null ? null : dimension.findSourceAttribute(name);
+            return attribute == null || attribute.nameColumn == null
+                ? null
+                : attribute.nameColumn.columnName;
         }
 
         private Column makeColumnForLevelExpr(
