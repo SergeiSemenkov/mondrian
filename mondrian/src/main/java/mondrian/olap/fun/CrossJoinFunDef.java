@@ -961,7 +961,38 @@ public class CrossJoinFunDef extends FunDefBase {
       final TupleCursor cursor = list.tupleCursor();
       int currentIteration = 0;
       Execution execution = query.getStatement().getCurrentExecution();
+      // The tuple's members on a hierarchy a measure names are pushed to [All] below, so they
+      // do not change the context the tuple is tested in: tuples that agree on the other
+      // hierarchies are tested in the same context and get the same answer. Remember it per
+      // those members (engine .119 and before tested every tuple: a measure with
+      // Ancestor(<Year>.CurrentMember, ...) beside NonEmptyCrossJoin(Year x Month) made each of
+      // the 1,200 tuples read the same cells, for every cell of the query; Wechsler BI01 Q10).
+      final boolean[] testedAlone = testedAloneMask( list.get( 0 ), memberSet );
+      final Map<List<Member>, Boolean> tested = testedAlone == null ? null : new HashMap<List<Member>, Boolean>();
       while ( cursor.forward() ) {
+        // Check if the MDX query was canceled.
+        // Throws an exception in case of timeout is exceeded
+        // see MONDRIAN-2425
+        CancellationChecker.checkCancelOrTimeout( currentIteration++, execution );
+        final List<Member> current = cursor.current();
+        if ( tupleContainsCalcs( current ) ) {
+          result.addCurrent( cursor );
+          continue;
+        }
+        List<Member> key = null;
+        if ( tested != null ) {
+          key = new ArrayList<Member>( current.size() );
+          for ( int i = 0; i < current.size(); i++ ) {
+            key.add( testedAlone[i] ? current.get( i ) : null );
+          }
+          final Boolean known = tested.get( key );
+          if ( known != null ) {
+            if ( known ) {
+              result.addCurrent( cursor );
+            }
+            continue;
+          }
+        }
         cursor.setContext( evaluator );
         for ( Member member : memberSet ) {
           // memberSet contains members referenced within measures.
@@ -971,12 +1002,11 @@ public class CrossJoinFunDef extends FunDefBase {
           // hierarchies.
           evaluator.setContext( member.getHierarchy().getAllMember() );
         }
-        // Check if the MDX query was canceled.
-        // Throws an exception in case of timeout is exceeded
-        // see MONDRIAN-2425
-        CancellationChecker.checkCancelOrTimeout( currentIteration++, execution );
-        if ( tupleContainsCalcs( cursor.current() ) || checkData( nonAllMembers, nonAllMembers.length - 1, measureSet,
-            evaluator ) ) {
+        final boolean hasData = checkData( nonAllMembers, nonAllMembers.length - 1, measureSet, evaluator );
+        if ( tested != null ) {
+          tested.put( key, hasData );
+        }
+        if ( hasData ) {
           result.addCurrent( cursor );
         }
       }
@@ -1011,6 +1041,28 @@ public class CrossJoinFunDef extends FunDefBase {
     Object starMeasure = ( (RolapStoredMeasure) measure ).getStarMeasure();
     return starMeasure instanceof RolapStar.Measure
         && ( (RolapStar.Measure) starMeasure ).getAggregatorImplementation() != null;
+  }
+
+  /**
+   * Which positions of the tuples still decide the context they are tested in: false where a measure names a member
+   * of that position's hierarchy (nonEmptyList pushes that hierarchy to [All] for the test). Null when no position is
+   * pushed, so every tuple is tested on its own as before.
+   */
+  private static boolean[] testedAloneMask( List<Member> sample, Set<Member> memberSet ) {
+    if ( memberSet.isEmpty() ) {
+      return null;
+    }
+    final Set<Hierarchy> pushed = new HashSet<Hierarchy>();
+    for ( Member member : memberSet ) {
+      pushed.add( member.getHierarchy() );
+    }
+    final boolean[] mask = new boolean[sample.size()];
+    boolean anyPushed = false;
+    for ( int i = 0; i < mask.length; i++ ) {
+      mask[i] = !pushed.contains( sample.get( i ).getHierarchy() );
+      anyPushed |= !mask[i];
+    }
+    return anyPushed ? mask : null;
   }
 
   private boolean tupleContainsCalcs( List<Member> current ) {
