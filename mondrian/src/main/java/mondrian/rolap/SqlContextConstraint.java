@@ -189,7 +189,8 @@ public class SqlContextConstraint
                 addMeasure(
                     (RolapStoredMeasure) member, baseCubes, baseCubeList);
             } else if (member instanceof RolapCalculatedMember) {
-                findMeasures(member.getExpression(), baseCubes, baseCubeList);
+                addStoredMeasuresOf(
+                    member.getExpression(), baseCubes, baseCubeList);
             }
         }
         if (baseCubes.isEmpty()) {
@@ -216,6 +217,63 @@ public class SqlContextConstraint
     }
 
     /**
+     * The stored measures a calculated member's expression reaches, in the
+     * order {@link #findMeasures} meets them, by expression (identity: an
+     * expression has no equals of its own; weak keys, a query's formulas go
+     * with it). isValidContext walked every calculated measure of a virtual
+     * cube's query, nested ones included, for each non-empty level read of
+     * each cell (Wechsler BI01 Kundendashboard, 2026-12-17).
+     */
+    private static final Map<Exp, List<RolapStoredMeasure>> STORED_MEASURES =
+        Collections.synchronizedMap(
+            new WeakHashMap<Exp, List<RolapStoredMeasure>>());
+
+    private static void addStoredMeasuresOf(
+        Exp exp,
+        Set<RolapCube> baseCubes,
+        List<RolapCube> baseCubeList)
+    {
+        if (exp == null) {
+            return;
+        }
+        List<RolapStoredMeasure> measures = STORED_MEASURES.get(exp);
+        if (measures == null) {
+            final List<RolapStoredMeasure> found =
+                new ArrayList<RolapStoredMeasure>();
+            collectStoredMeasures(exp, found);
+            measures = Collections.unmodifiableList(found);
+            STORED_MEASURES.put(exp, measures);
+        }
+        for (RolapStoredMeasure measure : measures) {
+            addMeasure(measure, baseCubes, baseCubeList);
+        }
+    }
+
+    /** {@link #findMeasures}'s walk, collecting the stored measures. */
+    private static void collectStoredMeasures(
+        Exp exp, List<RolapStoredMeasure> found)
+    {
+        if (exp instanceof MemberExpr) {
+            Member member = ((MemberExpr) exp).getMember();
+            if (member instanceof RolapStoredMeasure) {
+                found.add((RolapStoredMeasure) member);
+            } else if (member instanceof RolapCalculatedMember) {
+                Exp nested = member.getExpression();
+                List<RolapStoredMeasure> known = STORED_MEASURES.get(nested);
+                if (known != null) {
+                    found.addAll(known);
+                } else {
+                    collectStoredMeasures(nested, found);
+                }
+            }
+        } else if (exp instanceof ResolvedFunCall) {
+            for (Exp arg : ((ResolvedFunCall) exp).getArgs()) {
+                collectStoredMeasures(arg, found);
+            }
+        }
+    }
+
+    /**
      * Extracts the stored measures referenced in an expression
      *
      * @param exp expression
@@ -233,7 +291,8 @@ public class SqlContextConstraint
                 addMeasure(
                     (RolapStoredMeasure) member, baseCubes, baseCubeList);
             } else if (member instanceof RolapCalculatedMember) {
-                findMeasures(member.getExpression(), baseCubes, baseCubeList);
+                addStoredMeasuresOf(
+                    member.getExpression(), baseCubes, baseCubeList);
             }
         } else if (exp instanceof ResolvedFunCall) {
             ResolvedFunCall funCall = (ResolvedFunCall) exp;

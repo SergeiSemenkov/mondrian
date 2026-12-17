@@ -180,6 +180,13 @@ public class Execution {
    * @throws MondrianException
    *           The exception encountered.
    */
+  /** At most this often, the memory threshold and the memory metrics are read (100 ms). */
+  private static final long MEMORY_CHECK_NANOS = 100_000_000L;
+
+  /** When they were last read (System.nanoTime), if memoryChecked. */
+  private long lastMemoryCheckNanos;
+  private boolean memoryChecked;
+
   public synchronized void checkCancelOrTimeout() throws MondrianException {
 
 //    LOGGER.info(
@@ -192,11 +199,20 @@ public class Execution {
 //      this.setOutOfMemory(
 //              "OutOfMemory. this.cellCacheHitCount reached. 1000000");
 //    }
-    mondrian.metrics.MemoryMetrics.updateThresholdMemoryMetrics();
+    // Memory is read at most every MEMORY_CHECK_NANOS: two MemoryMXBean reads (heap and non-heap,
+    // the latter walking every memory pool) on each call cost the time of a crossjoin step that
+    // checks for cancellation per tuple (Wechsler BI01 Kundendashboard, 2026-12-17).
+    final long now = System.nanoTime();
+    final boolean readMemory = !memoryChecked || now - lastMemoryCheckNanos >= MEMORY_CHECK_NANOS;
+    if ( readMemory ) {
+      memoryChecked = true;
+      lastMemoryCheckNanos = now;
+      mondrian.metrics.MemoryMetrics.updateThresholdMemoryMetrics();
+    }
 
     final MemoryMXBean memoryMXBean = ManagementFactory.getMemoryMXBean();
-    final long usedMemory = Util.getUsedMemoryForThreshold();
-    final long memoryThreshold = Util.getMemoryThreshold();
+    final long memoryThreshold = readMemory ? Util.getMemoryThreshold() : 0;
+    final long usedMemory = memoryThreshold > 0 ? Util.getUsedMemoryForThreshold() : 0;
     if(memoryThreshold > 0 && usedMemory > memoryThreshold) {
       this.setOutOfMemory(
               "OutOfMemory. MemoryThreshold is reached. "

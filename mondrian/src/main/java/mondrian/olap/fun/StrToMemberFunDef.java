@@ -9,6 +9,11 @@
 
 package mondrian.olap.fun;
 
+import java.util.Arrays;
+import java.util.List;
+
+import mondrian.rolap.RolapEvaluator;
+
 import mondrian.calc.*;
 import mondrian.calc.impl.AbstractMemberCalc;
 import mondrian.mdx.ResolvedFunCall;
@@ -43,7 +48,30 @@ class StrToMemberFunDef extends FunDefBase {
                     throw newEvalException(
                         MondrianResource.instance().NullValue.ex());
                 }
-                return parseMember(evaluator, memberName, null);
+                if (!(evaluator instanceof RolapEvaluator)) {
+                    return parseMember(evaluator, memberName, null);
+                }
+                // The member a name stands for is the same for every cell
+                // of an execution (the query's schema reader, its role and
+                // its calculated members), and each parse looked the name up
+                // from the hierarchy's root members, calculated members and
+                // role checks included: a calculated measure building a
+                // member name per cell spent its time there (Wechsler BI01
+                // Kundendashboard, 2026-12-17). A name that resolves to no
+                // member is parsed again each time, so its error stays.
+                final RolapEvaluator rolapEvaluator =
+                    (RolapEvaluator) evaluator;
+                final List<Object> key = Arrays.<Object>asList(
+                    StrToMemberFunDef.class, memberName);
+                Member member =
+                    (Member) rolapEvaluator.getExecutionValue(key);
+                if (member == null) {
+                    member = parseMember(evaluator, memberName, null);
+                    if (member != null) {
+                        rolapEvaluator.putExecutionValue(key, member);
+                    }
+                }
+                return member;
             }
         };
     }
