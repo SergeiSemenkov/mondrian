@@ -178,7 +178,9 @@ public class Aggregation {
                 cellRequestCount,
                 new ArrayList<GroupingSet>(
                     Collections.singletonList(groupingSet)),
-                    newCompoundPredicateList,
+                newCompoundPredicateList,
+                // the segments keep the subcube predicate apart (see SegmentLoader.load)
+                compoundPredicateList,
                 segmentFutures);
         }
     }

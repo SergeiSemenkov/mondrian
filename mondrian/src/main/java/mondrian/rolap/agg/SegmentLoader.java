@@ -99,12 +99,28 @@ public class SegmentLoader {
    */
   public void load( int cellRequestCount, List<GroupingSet> groupingSets, List<StarPredicate> compoundPredicateList,
       List<Future<Map<Segment, SegmentWithData>>> segmentFutures ) {
+    load( cellRequestCount, groupingSets, compoundPredicateList, compoundPredicateList, segmentFutures );
+  }
+
+  /**
+   * As {@link #load(int, List, List, List)}, with the compound predicates the segments are indexed under given
+   * apart from the ones the SQL applies. A query's subcube (subselect) predicate goes into the SQL, but a segment
+   * keeps it apart from its compound predicates (Segment.subcubePredicate), as a cell request's AggregationKey does:
+   * a converter given the SQL's list built segments that matched no cell request, so a query that reused them read
+   * every cell as a miss and ran a whole extra evaluation pass (each client session's second run of a Power BI
+   * visual, engine .119).
+   *
+   * @param converterPredicateList
+   *          Compound predicates of the segments, as their cell requests' AggregationKey has them
+   */
+  public void load( int cellRequestCount, List<GroupingSet> groupingSets, List<StarPredicate> compoundPredicateList,
+      List<StarPredicate> converterPredicateList, List<Future<Map<Segment, SegmentWithData>>> segmentFutures ) {
     if ( !MondrianProperties.instance().DisableCaching.get() ) {
       for ( GroupingSet groupingSet : groupingSets ) {
         for ( Segment segment : groupingSet.getSegments() ) {
           final SegmentCacheIndex index = cacheMgr.getIndexRegistry().getIndex( segment.star );
           index.add( segment.getHeader(), new SegmentBuilder.StarSegmentConverter( segment.measure,
-              compoundPredicateList ), true );
+              converterPredicateList ), true );
           // Make sure that we are registered as a client of
           // the segment by invoking getFuture.
           Util.discard( index.getFuture( Locus.peek().execution, segment.getHeader() ) );
