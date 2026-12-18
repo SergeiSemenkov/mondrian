@@ -56,6 +56,10 @@ public class RolapSchemaPool {
 
     private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
 
+    /** One lock per schema key (or checksum) being built; see getByKey. */
+    private final java.util.concurrent.ConcurrentHashMap<Object, Object> buildLocks =
+        new java.util.concurrent.ConcurrentHashMap<Object, Object>();
+
     private RolapSchemaPool() {
     }
 
@@ -210,33 +214,32 @@ public class RolapSchemaPool {
             return schema;
         }
 
-        lock.writeLock().lock();
+        // The schema is built outside the pool's lock: building one runs SQL
+        // (default members, role grants), and under the global write lock every
+        // new session's build waited for every other one, whatever its catalog.
+        // Builds of the same key still run one at a time, so a key is built once.
+        final Object buildLock = buildLocks.computeIfAbsent(key, k -> new Object());
         try {
-            // We need to check once again, now under
-            // write lock's protection, because it is possible,
-            // that another thread has already replaced old ref
-            // with a new one, having the same key.
-            // If the condition were not checked, then this thread
-            // would remove the newborn schema
-            ExpiringReference<RolapSchema> ref = mapKeyToSchema.get(key);
-            if (ref != null) {
-                schema = ref.get(pinSchemaTimeout);
-                if (schema == null) {
-                    mapKeyToSchema.remove(key);
-                } else {
+            synchronized (buildLock) {
+                schema = lookUp(mapKeyToSchema, key, pinSchemaTimeout);
+                if (schema != null) {
                     return schema;
                 }
+                schema = createRolapSchema(
+                    catalogUrl, dataSource, connectInfo, catalogStr, key, null);
+                if (LOGGER.isDebugEnabled()) {
+                    LOGGER.debug("create: " + schema);
+                }
+                lock.writeLock().lock();
+                try {
+                    putSchema(schema, null, pinSchemaTimeout);
+                } finally {
+                    lock.writeLock().unlock();
+                }
+                return schema;
             }
-
-            schema = createRolapSchema(
-                catalogUrl, dataSource, connectInfo, catalogStr, key, null);
-            if (LOGGER.isDebugEnabled()) {
-                LOGGER.debug("create: " + schema);
-            }
-            putSchema(schema, null, pinSchemaTimeout);
-            return schema;
         } finally {
-            lock.writeLock().unlock();
+            buildLocks.remove(key, buildLock);
         }
     }
 
@@ -254,35 +257,41 @@ public class RolapSchemaPool {
             return schema;
         }
 
-        lock.writeLock().lock();
+        // Built outside the pool's lock, one build per checksum at a time (see getByKey).
+        final Object buildLock = buildLocks.computeIfAbsent(md5Bytes, k -> new Object());
         try {
-            // The motivation for repeating lookup attempt is the same
-            // as described in getByKey()
-            ExpiringReference<RolapSchema> ref = mapMd5ToSchema.get(md5Bytes);
-            if (ref != null) {
-                schema = ref.get(pinSchemaTimeout);
-                if (schema == null) {
-                    // clear out the reference since schema is null
-                    mapKeyToSchema.remove(key);
-                    mapMd5ToSchema.remove(md5Bytes);
-                } else {
-                    // someone has updated the schema for us
+            synchronized (buildLock) {
+                schema = lookUp(mapMd5ToSchema, md5Bytes, pinSchemaTimeout);
+                if (schema != null) {
                     return schema;
                 }
+                lock.writeLock().lock();
+                try {
+                    // clear out a reference whose schema is gone
+                    if (mapMd5ToSchema.remove(md5Bytes) != null) {
+                        mapKeyToSchema.remove(key);
+                    }
+                } finally {
+                    lock.writeLock().unlock();
+                }
+                schema = createRolapSchema(
+                    catalogUrl, dataSource, connectInfo, catalogStr,
+                    key, md5Bytes);
+                if (LOGGER.isDebugEnabled()) {
+                    LOGGER.debug(
+                        "create: schema-name=" + schema.getName()
+                        + ", schema-id=" + System.identityHashCode(schema));
+                }
+                lock.writeLock().lock();
+                try {
+                    putSchema(schema, md5Bytes, pinSchemaTimeout);
+                } finally {
+                    lock.writeLock().unlock();
+                }
+                return schema;
             }
-
-            schema = createRolapSchema(
-                catalogUrl, dataSource, connectInfo, catalogStr,
-                key, md5Bytes);
-            if (LOGGER.isDebugEnabled()) {
-                LOGGER.debug(
-                    "create: schema-name=" + schema.getName()
-                    + ", schema-id=" + System.identityHashCode(schema));
-            }
-            putSchema(schema, md5Bytes, pinSchemaTimeout);
-            return schema;
         } finally {
-            lock.writeLock().unlock();
+            buildLocks.remove(md5Bytes, buildLock);
         }
     }
 

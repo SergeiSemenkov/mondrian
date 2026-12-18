@@ -1272,6 +1272,14 @@ public class XmlaHandler {
                     }
                 }
             }
+            else if(defaultXmlaRequest.getCommand().toUpperCase().equals("STATEMENT")
+                && (request.getStatement() == null || request.getStatement().trim().isEmpty())
+                && request.getProperties().get(PropertyDefinition.Catalog.name()) == null) {
+                // An empty statement naming no catalog (Power BI opens each new session
+                // with one) answers an empty result and needs no connection. Opening one
+                // built the first catalog's schema for every new session, whatever
+                // catalog the client then used.
+            }
             else if(defaultXmlaRequest.getCommand().toUpperCase().equals("STATEMENT")) {
                 final OlapConnection connection = getConnection(request, Collections.<String, String>emptyMap());
                 ownConnections.add(connection);
