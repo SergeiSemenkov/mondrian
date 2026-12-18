@@ -862,6 +862,19 @@ public class SegmentCacheIndexImpl implements SegmentCacheIndex {
             if (!header.getExcludedRegions().isEmpty()) {
                 continue;
             }
+            // Skip headers whose body another statement is still loading. A rollup needs the bodies
+            // now (FastBatchingCellReader.findResidentRollupCandidate), and a request batch that plans
+            // a rollup reads no SQL for any cell at that level: the cells stayed missing, the same
+            // rollup was planned on every pass, and the query failed after maxEvalDepth passes while
+            // the other statement's SQL was still running (engine .122; the demo dashboard's
+            // visuals, sent at once in one session).
+            final HeaderInfo headerInfo = headerMap.get(header);
+            if (headerInfo != null
+                && headerInfo.slot != null
+                && !headerInfo.slot.isDone())
+            {
+                continue;
+            }
 
             List<SegmentColumn> nonWildcards =
                 new ArrayList<SegmentColumn>();
