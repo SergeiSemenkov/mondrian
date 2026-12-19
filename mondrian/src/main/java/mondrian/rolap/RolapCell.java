@@ -120,6 +120,7 @@ public class RolapCell implements Cell {
                     MondrianProperties.instance()
                         .EnableDrillThrough.getPath());
         }
+        checkRoleAllowsDrillThrough();
         final Member[] currentMembers = getMembersForDrillThrough();
         // Create a StarPredicate to represent the compound slicer
         // (if necessary)
@@ -170,7 +171,53 @@ public class RolapCell implements Cell {
         return null;
     }
 
+    /**
+     * Engine .123: a drillthrough reads fact rows by SQL, and that SQL applies none of the
+     * role's grants -- rows of members the role hides came back, and columns of hierarchies
+     * and dimensions it denies. Until drillthrough applies the grants itself it is refused to
+     * a role that restricts the cube: any hierarchy of it (its measures included) the role does
+     * not see in full, or, for a virtual cube, any of its base cubes or their hierarchies.
+     */
+    public void checkRoleAllowsDrillThrough() {
+        final RolapConnection connection =
+            result.getExecution().getMondrianStatement().getMondrianConnection();
+        final String restriction =
+            drillThroughRestriction(connection.getRole(), result.getCube());
+        if (restriction != null) {
+            throw new MondrianException(
+                "Drillthrough is not available to this role: it restricts "
+                + restriction + ".");
+        }
+    }
+
+    /**
+     * What of {@code cube} the role does not grant in full (a cube or a hierarchy, by
+     * name), or null when it grants all of it.
+     */
+    public static String drillThroughRestriction(Role role, RolapCube cube) {
+        if (role == null || cube == null) {
+            return null;
+        }
+        final List<RolapCube> cubes = new ArrayList<RolapCube>();
+        cubes.add(cube);
+        if (cube.isVirtual() && cube.getBaseCubes() != null) {
+            cubes.addAll(cube.getBaseCubes());
+        }
+        for (RolapCube c : cubes) {
+            if (role.getAccess(c) != Access.ALL) {
+                return "cube " + c.getUniqueName();
+            }
+            for (Hierarchy hierarchy : c.getHierarchies()) {
+                if (role.getAccess(hierarchy) != Access.ALL) {
+                    return "hierarchy " + hierarchy.getUniqueName();
+                }
+            }
+        }
+        return null;
+    }
+
     public int getDrillThroughCount() {
+        checkRoleAllowsDrillThrough();
         final Member[] currentMembers = getMembersForDrillThrough();
         // Create a StarPredicate to represent the compound
         // slicer (if necessary)
@@ -462,6 +509,13 @@ public class RolapCell implements Cell {
         {
             return false;
         }
+        if (drillThroughRestriction(
+                result.getExecution().getMondrianStatement()
+                    .getMondrianConnection().getRole(),
+                result.getCube()) != null)
+        {
+            return false;
+        }
         // get current members
         final Member[] currentMembers = getMembersForDrillThrough();
         if (containsCalcMembers(currentMembers)) {
@@ -600,6 +654,7 @@ public class RolapCell implements Cell {
         boolean extendedContext,
         Logger logger)
     {
+        checkRoleAllowsDrillThrough();
         if (!canDrillThrough()) {
             throw Util.newError("Cannot do DrillThrough operation on the cell");
         }

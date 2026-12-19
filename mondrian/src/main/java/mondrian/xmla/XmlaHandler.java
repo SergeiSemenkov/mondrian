@@ -1298,12 +1298,19 @@ public class XmlaHandler {
                     Formula formula = calculatedFormula.getFormula();
                     final mondrian.rolap.RolapSchema schema = rolapConnection.getSchema();
                     final mondrian.rolap.RolapCube cube = (mondrian.rolap.RolapCube)
-                            schema.lookupCube(calculatedFormula.getCubeName(), true);
+                            schema.lookupCube(calculatedFormula.getCubeName(), false);
+                    // Engine .123: the cube and the formula under the caller's role, never root.
+                    if (cube == null
+                        || rolapConnection.getRole().getAccess(cube) == mondrian.olap.Access.NONE)
+                    {
+                        throw mondrian.resource.MondrianResource.instance().MdxCubeNotFound.ex(
+                            calculatedFormula.getCubeName());
+                    }
                     if(formula.isMember()){
-                        cube.createCalculatedMember(formula);
+                        cube.createCalculatedMember(formula, rolapConnection.createRoleStatement());
                     }
                     else {
-                        cube.createNamedSet(formula);
+                        cube.createNamedSet(formula, rolapConnection.createRoleStatement());
                     }
                 } else if (queryPart instanceof DmvQuery) {
                     DmvQuery dmvQuery = (DmvQuery)queryPart;

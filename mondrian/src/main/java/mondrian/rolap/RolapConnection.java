@@ -950,6 +950,15 @@ public class RolapConnection extends ConnectionBase {
     }
   }
 
+  /**
+   * A new statement of this connection, under its role. Engine .123: a session calculated
+   * member or set ({@code CREATE SESSION MEMBER}) is validated on one, not on the schema's
+   * internal statement, whose role is root. The caller closes it.
+   */
+  public Statement createRoleStatement() {
+    return createInternalStatement( false );
+  }
+
   private Statement createInternalStatement( boolean reentrant ) {
     final Statement statement =
       reentrant

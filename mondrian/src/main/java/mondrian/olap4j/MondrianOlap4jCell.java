@@ -162,6 +162,8 @@ public class MondrianOlap4jCell implements Cell {
         int[] rowCountSlot)
         throws OlapException
     {
+        // Engine .123: a role that restricts the cube is told why, not "cannot drill through".
+        cell.checkRoleAllowsDrillThrough();
         if (!cell.canDrillThrough()) {
             return null;
         }

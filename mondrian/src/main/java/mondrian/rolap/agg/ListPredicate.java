@@ -50,7 +50,13 @@ public abstract class ListPredicate implements StarPredicate {
             new TreeSet<RolapStar.Column>(RolapStar.Column.COMPARATOR);
         for (StarPredicate predicate : predicateList) {
             children.add(predicate);
-            columnSet.addAll(predicate.getConstrainedColumnList());
+            // A literal TRUE/FALSE constrains no column (its list holds null): engine .123,
+            // a subselect whose set has no member the role sees is FALSE, ANDed here.
+            for (RolapStar.Column column : predicate.getConstrainedColumnList()) {
+                if (column != null) {
+                    columnSet.add(column);
+                }
+            }
         }
         columns = new ArrayList<RolapStar.Column>(columnSet);
     }

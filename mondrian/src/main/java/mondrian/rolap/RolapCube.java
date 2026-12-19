@@ -3303,8 +3303,19 @@ public class RolapCube extends CubeBase {
     public void createNamedSet(
             Formula formula)
     {
-        final Statement statement =
-                schema.getInternalConnection().getInternalStatement();
+        createNamedSet(
+            formula, schema.getInternalConnection().getInternalStatement());
+    }
+
+    /**
+     * Engine .123: validates the named set on {@code statement}, so under its connection's
+     * role (a session set created through XML/A names only what the caller may see). The
+     * statement is closed.
+     */
+    public void createNamedSet(
+            Formula formula,
+            Statement statement)
+    {
         try {
             final Query query =
                     new Query(
@@ -3327,8 +3338,21 @@ public class RolapCube extends CubeBase {
     public RolapMember createCalculatedMember(
             Formula formula)
     {
-        final Statement statement =
-                schema.getInternalConnection().getInternalStatement();
+        return createCalculatedMember(
+            formula, schema.getInternalConnection().getInternalStatement());
+    }
+
+    /**
+     * Engine .123: validates the calculated member on {@code statement}, so under its
+     * connection's role. Before, a session member created through XML/A ({@code CREATE
+     * SESSION MEMBER}) was resolved on the schema's internal statement, whose role is root:
+     * its formula could name members and measures the caller's role hides and read them. The
+     * statement is closed.
+     */
+    public RolapMember createCalculatedMember(
+            Formula formula,
+            Statement statement)
+    {
         try {
             final Query query =
                     new Query(

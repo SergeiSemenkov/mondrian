@@ -2788,7 +2788,7 @@ public class Query extends QueryPart {
         if (members.isEmpty()) {
             // No member qualifies: the subselect is empty (NOT of it is everything).
             if (!negated) {
-                listOfSubcubeSets.add(LiteralStarPredicate.FALSE);
+                listOfSubcubeSets.add(falseOn(baseCube, setExp));
             }
             return;
         }
@@ -2798,6 +2798,41 @@ public class Query extends QueryPart {
             new UnresolvedFunCall(
                 "{}", Syntax.Braces, members.toArray(new Exp[members.size()])),
             negated);
+    }
+
+    /**
+     * FALSE on a column of the set's hierarchy. A literal FALSE constrains no column, and the
+     * code that ANDs subcube predicates and builds cell requests from them reads each one's
+     * columns: it failed with a NullPointerException (engine .123 made an empty evaluated set
+     * reachable for every Filter on a name over a restricted dimension -- a hidden member's
+     * name gives no member). The bare literal remains when no column can be told.
+     */
+    private StarPredicate falseOn(RolapCube baseCube, Exp setExp) {
+        try {
+            Type type = setExp.getType();
+            if (type instanceof SetType) {
+                type = ((SetType) type).getElementType();
+            }
+            if (type instanceof MemberType) {
+                Hierarchy hierarchy = ((MemberType) type).getHierarchy();
+                if (hierarchy != null) {
+                    for (Level level : hierarchy.getLevels()) {
+                        if (level.isAll() || !(level instanceof RolapCubeLevel)) {
+                            continue;
+                        }
+                        RolapStar.Column column = baseCube != null
+                            ? ((RolapCubeLevel) level).getBaseStarKeyColumn(baseCube)
+                            : ((RolapCubeLevel) level).getStarKeyColumn();
+                        if (column != null) {
+                            return new LiteralStarPredicate(column, false);
+                        }
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            // fall through to the bare literal
+        }
+        return LiteralStarPredicate.FALSE;
     }
 
     /**
@@ -2871,6 +2906,46 @@ public class Query extends QueryPart {
             Arrays.copyOf(setArgs, count));
     }
 
+    /**
+     * Whether this query's role sees less than all of some hierarchy of the dimension of the
+     * set {@code exp} (a grant on the user hierarchy restricts its attribute hierarchies too).
+     * True when the set's hierarchy cannot be told and the role is restricted anywhere.
+     */
+    private boolean roleRestrictsDimensionOf(Exp exp) {
+        final Role role = getConnection().getRole();
+        if (role == null) {
+            return false;
+        }
+        Hierarchy hierarchy = null;
+        try {
+            Type type = exp.getType();
+            if (type instanceof SetType) {
+                type = ((SetType) type).getElementType();
+            }
+            if (type instanceof MemberType) {
+                hierarchy = ((MemberType) type).getHierarchy();
+            }
+        } catch (RuntimeException e) {
+            hierarchy = null;
+        }
+        if (hierarchy != null) {
+            for (Hierarchy h : hierarchy.getDimension().getHierarchies()) {
+                if (role.getAccess(h) != Access.ALL) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        for (Dimension d : getCube().getDimensions()) {
+            for (Hierarchy h : d.getHierarchies()) {
+                if (role.getAccess(h) != Access.ALL) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private void addFilterToSubcubePredicates(
         RolapCube baseCube,
         List<StarPredicate> listOfSubcubeSets,
@@ -2887,7 +2962,14 @@ public class Query extends QueryPart {
 
         // Keep supported conditions explicit to avoid silently accepting
         // non-pushdownable filter semantics.
-        if (!isSupportedNonEmptyFilterCondition(baseCube, conditionExp)) {
+        // Engine .123: a condition on a member's name or key becomes a SQL column predicate,
+        // which knows nothing of the role. Over a dimension the role restricts, it selected
+        // members the role hides (Filter(...CurrentMember.Name = "WA") read WA's cells under a
+        // role that sees only CA, with rollupPolicy full). There the set is evaluated as MDX
+        // under the role instead, which keeps only the members the role sees.
+        if (!isSupportedNonEmptyFilterCondition(baseCube, conditionExp)
+            || roleRestrictsDimensionOf(setExp))
+        {
             // a caption or a measure: keep the members the Filter gives
             addEvaluatedSetToSubcubePredicates(
                 baseCube, listOfSubcubeSets, filterFunCall, negated);
