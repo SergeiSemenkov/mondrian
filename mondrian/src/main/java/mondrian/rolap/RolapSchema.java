@@ -1283,7 +1283,19 @@ public class RolapSchema implements Schema {
         return null;
     }
 
+    /** The role {@link mondrian.server.ServerPermissions#NO_ACCESS_ROLE} names: no cube. */
+    private static final Role NO_ACCESS = noAccessRole();
+
+    private static Role noAccessRole() {
+        RoleImpl role = new RoleImpl();
+        role.makeImmutable();
+        return role;
+    }
+
     public Role lookupRole(final String role) {
+        if (mondrian.server.ServerPermissions.NO_ACCESS_ROLE.equals(role)) {
+            return NO_ACCESS;
+        }
         return mapNameToRole.get(role);
     }
 

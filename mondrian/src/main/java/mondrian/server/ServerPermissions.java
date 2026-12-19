@@ -32,6 +32,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.Principal;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -907,6 +908,57 @@ public class ServerPermissions {
     }
 
     /** Names of the roles {@code identity} resolves to, for {@code XmlaHandler}. */
+    /**
+     * The name of a built-in role that grants nothing: every schema answers it
+     * ({@link mondrian.rolap.RolapSchema#lookupRole}) with a role under which
+     * the catalog shows no cube. Engine .124.
+     */
+    public static final String NO_ACCESS_ROLE = "#no-access";
+
+    /**
+     * {@code false} turns {@link #dataRoleNames}' rule off: a named user whom no
+     * role of a schema with roles names gets the schema's default role again,
+     * which without a declared {@code defaultRole} is everything. Default on.
+     */
+    public static final String NO_ROLE_NO_ACCESS_PROPERTY =
+        "mondrian.security.noRoleNoAccess";
+
+    public static boolean noRoleNoAccess() {
+        return !"false".equalsIgnoreCase(
+            System.getProperty(NO_ROLE_NO_ACCESS_PROPERTY, "true").trim());
+    }
+
+    /**
+     * The data roles of a connection for {@code identity}: the schema roles
+     * that name the user or one of their groups. Engine .124 (agent-access
+     * security audit, M5): when none does, the caller is a named user, and the
+     * schema declares roles but no {@code defaultRole}, the answer is
+     * {@link #NO_ACCESS_ROLE}: the engine's default role, which is everything,
+     * let a user the schema's author left out of every role read all its data.
+     * A schema with no roles stays open to everybody (D3: nothing declared,
+     * nothing enforced), and so does one whose {@code defaultRole} says what
+     * everybody else gets. An anonymous caller keeps the default role. Empty
+     * when the engine's default applies. XML/A, MCP and the REST API ask here.
+     */
+    public static List<String> dataRoleNames(
+        MondrianDef.Schema xmlSchema,
+        Identity identity)
+    {
+        final List<String> names = matchRoleNames(xmlSchema, identity, false);
+        if (names.isEmpty()
+            && identity != null
+            && identity != ANONYMOUS
+            && xmlSchema != null
+            && xmlSchema.defaultRole == null
+            && xmlSchema.roles != null
+            && xmlSchema.roles.length > 0
+            && noRoleNoAccess())
+        {
+            return Collections.singletonList(NO_ACCESS_ROLE);
+        }
+        return names;
+    }
+
     public static List<String> matchRoleNames(
         MondrianDef.Schema xmlSchema,
         Identity identity,

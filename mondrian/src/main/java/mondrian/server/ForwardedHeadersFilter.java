@@ -36,9 +36,15 @@ import java.util.concurrent.atomic.AtomicLong;
  * not carry the gateway's secret ({@link ServerPermissions#FORWARDED_SECRET_HEADER},
  * compared in constant time with {@link ServerPermissions#FORWARDED_SECRET_ENV})
  * is refused with 403: it came around the gateway, from the host or another
- * container. A request without them passes as an anonymous one, as before
- * (health checks, the Dashboard's own document checks). A request with the
- * right secret is marked trusted ({@link ServerPermissions#FORWARDED_TRUSTED_ATTRIBUTE}).
+ * container. A request without them is anonymous: it reaches the server's own
+ * pages, {@code /health} and {@code /metrics}, but not its data. Since engine
+ * .124 a data request -- {@code /xmla}, {@code /api/...}, {@code /mcp},
+ * {@code /logs} -- without the secret is refused with 401: it named nobody, so
+ * no role could limit what it reads, and behind a gateway every caller comes
+ * through it. {@value #DIRECT_DATA_PROPERTY}{@code =allow} lets such requests
+ * through again, for a script or monitor an administrator runs inside the
+ * stack. A request with the right secret is marked trusted
+ * ({@link ServerPermissions#FORWARDED_TRUSTED_ATTRIBUTE}).
  *
  * <p>The secret header itself is hidden from everything after this filter,
  * trusted or not, so no servlet, log or module can read or repeat it.
@@ -56,6 +62,35 @@ public class ForwardedHeadersFilter implements Filter {
     private static final long WARN_INTERVAL_MS = 60_000L;
 
     private final AtomicLong lastWarning = new AtomicLong();
+
+    /**
+     * {@code allow}: with trust on, data requests without the gateway's secret
+     * are served anonymously, as before engine .124. Anything else refuses them.
+     */
+    public static final String DIRECT_DATA_PROPERTY =
+        "mondrian.security.directDataRequests";
+
+    private final AtomicLong lastDataWarning = new AtomicLong();
+
+    /** Whether {@code request} reads or changes data: XML/A, the REST and licence APIs, MCP, logs. */
+    static boolean isDataRequest(HttpServletRequest request) {
+        if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
+            return false;
+        }
+        String uri = request.getRequestURI();
+        if (uri == null) {
+            return false;
+        }
+        String context = request.getContextPath();
+        String path = context != null && !context.isEmpty() && uri.startsWith(context)
+            ? uri.substring(context.length()) : uri;
+        return path.matches("(?i)/+(xmla|api|mcp|logs)(/.*)?");
+    }
+
+    static boolean directDataAllowed() {
+        return "allow".equalsIgnoreCase(
+            System.getProperty(DIRECT_DATA_PROPERTY, "").trim());
+    }
 
     @Override
     public void doFilter(
@@ -87,6 +122,15 @@ public class ForwardedHeadersFilter implements Filter {
                         + " this server's authentication gateway.\n");
                     return;
                 }
+                if (isDataRequest(http) && !directDataAllowed()) {
+                    warnData(http);
+                    final HttpServletResponse out = (HttpServletResponse) response;
+                    out.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                    out.setContentType("text/plain; charset=UTF-8");
+                    out.getWriter().write("This server answers data requests through its"
+                        + " authentication gateway.\n");
+                    return;
+                }
             }
         }
         chain.doFilter(new WithoutSecret(http), response);
@@ -102,6 +146,18 @@ public class ForwardedHeadersFilter implements Filter {
                 + (ServerPermissions.forwardedSecretConfigured() ? ""
                     : " (" + ServerPermissions.FORWARDED_SECRET_ENV + " is not set)")
                 + ". Further refusals in the next minute are not logged.");
+        }
+    }
+
+    private void warnData(HttpServletRequest request) {
+        final long now = System.currentTimeMillis();
+        final long last = lastDataWarning.get();
+        if (now - last >= WARN_INTERVAL_MS && lastDataWarning.compareAndSet(last, now)) {
+            LOGGER.warn("Refused a data request without the gateway's secret: "
+                + request.getMethod() + " " + request.getRequestURI() + " from "
+                + request.getRemoteAddr() + ". -D" + DIRECT_DATA_PROPERTY
+                + "=allow serves such requests anonymously. Further refusals in the"
+                + " next minute are not logged.");
         }
     }
 

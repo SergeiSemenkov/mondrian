@@ -373,9 +373,13 @@ public class XmlaHandler {
             // that names no role, so only explicit matches are set here --
             // unless a Roles property has to narrow them, which needs the
             // default role spelled out to have something to narrow.
-            List<String> roles = ServerPermissions.matchRoleNames(
-                rolapSchema.getXMLSchema(), identity, false);
-            if (requestedRoles != null && !requestedRoles.trim().isEmpty()) {
+            // Engine .124: a named user no role names gets no access where the
+            // schema has roles but no defaultRole (ServerPermissions.dataRoleNames).
+            List<String> roles = ServerPermissions.dataRoleNames(
+                rolapSchema.getXMLSchema(), identity);
+            final boolean noAccess = roles.equals(
+                Collections.singletonList(ServerPermissions.NO_ACCESS_ROLE));
+            if (!noAccess && requestedRoles != null && !requestedRoles.trim().isEmpty()) {
                 if (roles.isEmpty()) {
                     roles = ServerPermissions.matchRoleNames(
                         rolapSchema.getXMLSchema(), identity, true);
