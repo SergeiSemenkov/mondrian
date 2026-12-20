@@ -327,7 +327,8 @@ class SqlMemberSource
                     null,
                     "SqlMemberSource.getMembers",
                     "while building member cache",
-                    SqlStatementEvent.Purpose.TUPLES, 0),
+                    SqlStatementEvent.Purpose.TUPLES, 0)
+                    .withWorkload(RolapWorkload.tuples(java.util.Arrays.asList(levels))),
                 -1, -1, null);
         try {
             final List<SqlStatement.Accessor> accessors = stmt.getAccessors();
@@ -1055,7 +1056,8 @@ RME is this right
                     Locus.peek().execution,
                     "SqlMemberSource.getMemberChildren",
                     "while building member cache",
-                    SqlStatementEvent.Purpose.TUPLES, 0),
+                    SqlStatementEvent.Purpose.TUPLES, 0)
+                    .withWorkload(RolapWorkload.tuples(java.util.Collections.singletonList(childLevel))),
                 -1, -1, null);
         try {
             int limit = MondrianProperties.instance().ResultLimit.get();

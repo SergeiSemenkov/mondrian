@@ -85,7 +85,8 @@ public class HighCardSqlTupleReader extends SqlTupleReader {
             Locus.peek().execution,
             "HighCardSqlTupleReader.readTuples " + partialTargets,
             message,
-            SqlStatementEvent.Purpose.TUPLES, 0 ),
+            SqlStatementEvent.Purpose.TUPLES, 0 )
+            .withWorkload( RolapWorkload.tuples( levelsOf( partialTargets ) ) ),
           -1, -1, null );
       }
 

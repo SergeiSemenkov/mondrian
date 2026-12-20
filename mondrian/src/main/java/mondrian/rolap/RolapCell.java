@@ -695,7 +695,9 @@ public class RolapCell implements Cell {
                     execution,
                     "RolapCell.drillThrough",
                     "Error in drill through",
-                    SqlStatementEvent.Purpose.DRILL_THROUGH, 0),
+                    SqlStatementEvent.Purpose.DRILL_THROUGH, 0)
+                    .withWorkload(RolapWorkload.drillThrough(
+                        result.getCube() == null ? null : result.getCube().getName())),
                 resultSetType,
                 resultSetConcurrency,
                 null);

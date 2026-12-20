@@ -447,9 +447,15 @@ public class SegmentLoader {
     RolapStar star = groupingSetsList.getStar();
     Pair<String, List<SqlStatement.Type>> pair =
         AggregationManager.generateSql( groupingSetsList, compoundPredicateList );
+    final String aggregateTable = AggregationManager.LAST_AGGREGATE_TABLE.get();
+    AggregationManager.LAST_AGGREGATE_TABLE.remove();
     final Locus locus =
         new SqlStatement.StatementLocus( Locus.peek().execution, "Segment.load", "Error while loading segment",
-            SqlStatementEvent.Purpose.CELL_SEGMENT, cellRequestCount );
+            SqlStatementEvent.Purpose.CELL_SEGMENT, cellRequestCount )
+          .withWorkload( mondrian.rolap.RolapWorkload.segment( star, groupingSetsList.getDefaultColumns(),
+              groupingSetsList.getDefaultPredicates(), groupingSetsList.getDefaultSegments(),
+              groupingSetsList.getGroupingSets().size(),
+              compoundPredicateList == null ? 0 : compoundPredicateList.size(), cellRequestCount, aggregateTable ) );
 
     // When caching is enabled, we must register the SQL statement
     // in the index. We don't want to cancel SQL statements that are shared

@@ -88,6 +88,10 @@ public class SqlStatement {
   private boolean haveSemaphore;
   public int rowCount;
   private long startTimeMillis;
+  /** Execute time until the first row, for the workload record; -1 until it executed. */
+  private long executeMillisForWorkload = -1;
+  /** Why the statement failed, for the workload record; null when it did not. */
+  private Throwable failure;
   /** This statement's span, from execute() to close(); NOOP when tracing is off. */
   private mondrian.trace.Tracing.SpanHandle span = mondrian.trace.Tracing.NOOP;
   private final List<Accessor> accessors = new ArrayList<>();
@@ -241,6 +245,7 @@ public class SqlStatement {
       final long executeNanos = timeNanos - startTimeNanos;
       final long executeMillis = executeNanos / 1000000;
       Util.addDatabaseTime( executeMillis );
+      executeMillisForWorkload = executeMillis;
       status = ", exec " + executeMillis + " ms";
       span.set( "emondrian.sql.exec_ms", executeMillis );
 
@@ -265,6 +270,9 @@ public class SqlStatement {
       }
     } catch ( Throwable e ) {
       status = ", failed (" + e + ")";
+      if ( failure == null ) {
+        failure = e;
+      }
       span.error( e );
       span.end();
 
@@ -312,12 +320,6 @@ public class SqlStatement {
     resultSet = null;
     jdbcConnection = null;
 
-    if ( ex != null ) {
-      throw Util.newError(
-        ex,
-        locus.message + "; sql=[" + sql + "]" );
-    }
-
     long endTime = System.currentTimeMillis();
     long totalMs;
     if ( startTimeMillis == 0 ) {
@@ -325,6 +327,13 @@ public class SqlStatement {
       totalMs = 0;
     } else {
       totalMs = endTime - startTimeMillis;
+    }
+    workload( totalMs, ex );
+
+    if ( ex != null ) {
+      throw Util.newError(
+        ex,
+        locus.message + "; sql=[" + sql + "]" );
     }
     String status = formatTimingStatus( totalMs, rowCount );
     span.set( "emondrian.sql.rows", rowCount )
@@ -365,6 +374,18 @@ public class SqlStatement {
         null ) );
   }
 
+  /**
+   * Sends this statement's workload record (engine .125), when a workload listener is active: the
+   * shape its creator attached to the locus, if any, and its cost. Never throws.
+   */
+  private void workload( long totalMs, Throwable closeFailure ) {
+    RolapWorkload.finish(
+      locus instanceof StatementLocus ? ( (StatementLocus) locus ).workload : null,
+      locus, String.valueOf( getPurpose() ), id, sql,
+      startTimeMillis == 0 ? System.currentTimeMillis() : startTimeMillis,
+      executeMillisForWorkload, totalMs, rowCount, failure != null ? failure : closeFailure );
+  }
+
   String formatTimingStatus( long totalMs, int rowCount ) {
     return ", exec+fetch " + totalMs + " ms, " + rowCount + " rows";
   }
@@ -381,6 +402,9 @@ public class SqlStatement {
    * @return Runtime exception
    */
   public RuntimeException handle( Throwable e ) {
+    if ( failure == null ) {
+      failure = e;
+    }
     RuntimeException runtimeException =
       Util.newError( e, locus.message + "; sql=[" + sql + "]" );
     try {
@@ -648,6 +672,11 @@ public class SqlStatement {
   public static class StatementLocus extends Locus {
     private final SqlStatementEvent.Purpose purpose;
     private final int cellRequestCount;
+    /**
+     * The statement's shape for its workload record (engine .125), set by its creator before it
+     * executes; null when no record is wanted or the creator gives none.
+     */
+    private volatile mondrian.spi.WorkloadRecord.Builder workload;
 
     public StatementLocus(
       Execution execution,
@@ -661,6 +690,12 @@ public class SqlStatement {
         message );
       this.purpose = purpose;
       this.cellRequestCount = cellRequestCount;
+    }
+
+    /** Attaches the statement's workload shape (null for none); returns this locus. */
+    public StatementLocus withWorkload( mondrian.spi.WorkloadRecord.Builder shape ) {
+      this.workload = shape;
+      return this;
     }
   }
 }

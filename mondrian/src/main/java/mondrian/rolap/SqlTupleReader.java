@@ -463,7 +463,8 @@ public class SqlTupleReader implements TupleReader {
             Locus.peek().execution,
             "SqlTupleReader.readTuples " + partialTargets,
             message,
-            SqlStatementEvent.Purpose.TUPLES, 0 ),
+            SqlStatementEvent.Purpose.TUPLES, 0 )
+            .withWorkload( RolapWorkload.tuples( levelsOf( partialTargets ) ) ),
           -1, -1, null );
         resultSet = stmt.getResultSet();
       } else {
@@ -2053,6 +2054,15 @@ public class SqlTupleReader implements TupleReader {
      * Select statement is the last in a UNION. Typically this occurs when querying a virtual cube.
      */
     LAST
+  }
+
+  /** The levels of the targets a member read is for, for its workload record (engine .125). */
+  static List<RolapLevel> levelsOf( List<TargetBase> targets ) {
+    List<RolapLevel> levels = new ArrayList<RolapLevel>();
+    for ( TargetBase target : targets ) {
+      levels.add( target.getLevel() );
+    }
+    return levels;
   }
 }
 

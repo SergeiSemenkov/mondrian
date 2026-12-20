@@ -227,10 +227,17 @@ public class AggregationManager extends RolapAggregationManager {
      * @return A pair consisting of a SQL statement and a list of suggested
      *     types of columns
      */
+    /**
+     * The aggregate table the last {@link #generateSql} on this thread chose, or null for the fact
+     * table; read right after it by the workload record (engine .125).
+     */
+    static final ThreadLocal<String> LAST_AGGREGATE_TABLE = new ThreadLocal<>();
+
     public static Pair<String, List<SqlStatement.Type>> generateSql(
         GroupingSetsList groupingSetsList,
         List<StarPredicate> compoundPredicateList)
     {
+        LAST_AGGREGATE_TABLE.remove();
         final RolapStar star = groupingSetsList.getStar();
         BitKey levelBitKey = groupingSetsList.getDefaultLevelBitKey();
         BitKey measureBitKey = groupingSetsList.getDefaultMeasureBitKey();
@@ -290,6 +297,7 @@ public class AggregationManager extends RolapAggregationManager {
                     LOGGER.debug(buf.toString());
                 }
 
+                LAST_AGGREGATE_TABLE.set(aggStar.getFactTable().getName());
                 AggQuerySpec aggQuerySpec =
                     new AggQuerySpec(
                         aggStar, rollup[0], groupingSetsList);
@@ -389,6 +397,7 @@ public class AggregationManager extends RolapAggregationManager {
                 "MATCH WITH PREDICATES: " + aggStar.getFactTable().getName()
                 + " rollup=" + rollup[0]);
         }
+        LAST_AGGREGATE_TABLE.set(aggStar.getFactTable().getName());
         return new AggQuerySpec(aggStar, rollup[0], groupingSetsList, onAggregate)
             .generateSqlQuery();
     }
