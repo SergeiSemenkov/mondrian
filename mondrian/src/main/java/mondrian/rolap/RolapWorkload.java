@@ -163,9 +163,17 @@ public final class RolapWorkload {
           }
           innermost = innermost.getCause();
         }
+        int code = 0;
         if ( sqlFailure != null ) {
-          b.failureSqlState( sqlFailure.getSQLState() ).failureErrorCode( sqlFailure.getErrorCode() );
+          b.failureSqlState( sqlFailure.getSQLState() );
+          code = sqlFailure.getErrorCode();
         }
+        if ( code == 0 ) {
+          // Some drivers keep the database's code on their own exception, not on the
+          // SQLException (ClickHouse JDBC v2: ServerException.getCode(), getErrorCode() is 0).
+          code = vendorCode( failure );
+        }
+        b.failureErrorCode( code );
         if ( innermost != null && innermost != failure ) {
           b.failureCause( innermost.getClass().getName() );
         }
@@ -178,6 +186,32 @@ public final class RolapWorkload {
     } catch ( Throwable t ) {
       // A record that cannot be built is not sent.
     }
+  }
+
+  /** The first non-zero getCode()/getErrorCode() in the cause chain, 0 when there is none. */
+  static int vendorCode( Throwable failure ) {
+    Throwable t = failure;
+    for ( int i = 0; t != null && i < 20; i++ ) {
+      for ( String name : new String[] { "getErrorCode", "getCode" } ) {
+        try {
+          java.lang.reflect.Method m = t.getClass().getMethod( name );
+          if ( m.getParameterCount() == 0
+            && ( m.getReturnType() == int.class || m.getReturnType() == Integer.class ) ) {
+            Object v = m.invoke( t );
+            if ( v instanceof Integer && (Integer) v != 0 ) {
+              return (Integer) v;
+            }
+          }
+        } catch ( Throwable ignored ) {
+          // no such method, or not readable: try the next
+        }
+      }
+      if ( t.getCause() == t ) {
+        break;
+      }
+      t = t.getCause();
+    }
+    return 0;
   }
 
   private static void context( WorkloadRecord.Builder b, Execution execution ) {
