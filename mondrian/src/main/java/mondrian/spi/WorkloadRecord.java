@@ -154,6 +154,9 @@ public final class WorkloadRecord {
   private final long executeMillis;
   private final long totalMillis;
   private final String failure;
+  private final String failureSqlState;
+  private final int failureErrorCode;
+  private final String failureCause;
   private final String sessionId;
   private final String role;
   private final String sql;
@@ -184,6 +187,9 @@ public final class WorkloadRecord {
     this.executeMillis = b.executeMillis;
     this.totalMillis = b.totalMillis;
     this.failure = b.failure;
+    this.failureSqlState = b.failureSqlState;
+    this.failureErrorCode = b.failureErrorCode;
+    this.failureCause = b.failureCause;
     this.sessionId = b.sessionId;
     this.role = b.role;
     this.sql = b.sql;
@@ -309,6 +315,27 @@ public final class WorkloadRecord {
     return failure;
   }
 
+  /**
+   * The SQLState of the first {@link java.sql.SQLException} in the failure's cause chain, or null
+   * (engine .126). A standard code, never the message: messages can quote values.
+   */
+  public String getFailureSqlState() {
+    return failureSqlState;
+  }
+
+  /**
+   * The vendor error code of that SQLException (ClickHouse: 241 memory limit, 62 syntax...), 0
+   * when there is none (engine .126).
+   */
+  public int getFailureErrorCode() {
+    return failureErrorCode;
+  }
+
+  /** The class of the innermost cause of the failure, or null (engine .126). */
+  public String getFailureCause() {
+    return failureCause;
+  }
+
   /** The XML/A session id from the connection, or null. */
   public String getSessionId() {
     return sessionId;
@@ -351,6 +378,9 @@ public final class WorkloadRecord {
     private long executeMillis = -1;
     private long totalMillis;
     private String failure;
+    private String failureSqlState;
+    private int failureErrorCode;
+    private String failureCause;
     private String sessionId;
     private String role;
     private String sql;
@@ -477,6 +507,21 @@ public final class WorkloadRecord {
 
     public Builder failure( String v ) {
       failure = v;
+      return this;
+    }
+
+    public Builder failureSqlState( String v ) {
+      failureSqlState = v;
+      return this;
+    }
+
+    public Builder failureErrorCode( int v ) {
+      failureErrorCode = v;
+      return this;
+    }
+
+    public Builder failureCause( String v ) {
+      failureCause = v;
       return this;
     }
 

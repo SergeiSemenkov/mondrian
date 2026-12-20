@@ -376,13 +376,32 @@ public final class Tracing {
     "(?i)((?:jdbc)?pass(?:word|wd)?|pwd|secret|token)(\\s*[=:]\\s*)(\"[^\"]*\"|'[^']*'|[^&;,\\s'\"]+)" );
   private static final Pattern BEARER =
     Pattern.compile( "(?i)\\b(bearer|basic)\\s+[A-Za-z0-9._~+/=-]{8,}" );
-  private static final Pattern LICENCE_FILE = Pattern.compile( "(?i)[\\w.()\\[\\] -]*\\.lic\\b" );
+  // A licence file name: a run of name characters ending in ".lic". The look-behind makes the match
+  // start only where such a run starts; without it the regex retried from every position of every
+  // run that has no ".lic", which is nearly all SQL and MDX text: quadratic, 1.7 s for 21 KB and
+  // 20 s for 65 KB (Wechsler BI01 profile, 2026-12-20). Same matches, linear time.
+  private static final Pattern LICENCE_FILE =
+    Pattern.compile( "(?i)(?<![\\w.()\\[\\] -])[\\w.()\\[\\] -]*\\.lic\\b" );
+
+  /**
+   * Text beyond this is cut before redaction. The span keeps MAX_TEXT characters; the margin lets a
+   * secret that straddles the cut still be recognised (the patterns match what is left of it).
+   */
+  private static final int REDACT_INPUT = MAX_TEXT + 1024;
   private static final Pattern PEM =
     Pattern.compile( "-----BEGIN [A-Z ]+-----[\\s\\S]*?(-----END [A-Z ]+-----|$)" );
 
+  /**
+   * The text with credentials, bearer tokens, PEM blocks and licence file names replaced. Text
+   * longer than a span keeps is cut first (to MAX_TEXT plus a margin), so a long statement costs no
+   * more than a short one; the result can therefore be shorter than the input.
+   */
   public static String redact( String s ) {
     if ( s == null || s.isEmpty() ) {
       return s;
+    }
+    if ( s.length() > REDACT_INPUT ) {
+      s = s.substring( 0, REDACT_INPUT );
     }
     String r = PEM.matcher( s ).replaceAll( "[REDACTED PEM]" );
     r = INLINE_PASSWORD.matcher( r ).replaceAll( "$1$2[REDACTED]" );

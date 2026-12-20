@@ -394,13 +394,30 @@ public class FunUtil extends Util {
       }
       m1 = m1.getParentMember();
     }
+    // A parent is never on a deeper level than its child, and equal members are on levels of the
+    // same depth; so once m1 is above m0's level, no member further up can be m0 (JFR, BI01
+    // 2026-12-20: the walk to the root and its equals calls under Existing). Member depth would not
+    // do: a parent-child data member's depth can be below its parent's.
+    final int depth0 = levelDepth( m0 );
     while ( m1 != null ) {
+      if ( depth0 >= 0 ) {
+        final int depth1 = levelDepth( m1 );
+        if ( depth1 >= 0 && depth1 < depth0 ) {
+          return false;
+        }
+      }
       if ( m1.equals( m0 ) ) {
         return true;
       }
       m1 = m1.getParentMember();
     }
     return false;
+  }
+
+  /** The depth of the member's level, or -1 when it has none. */
+  private static int levelDepth( Member m ) {
+    final Level level = m == null ? null : m.getLevel();
+    return level == null ? -1 : level.getDepth();
   }
 
   /**

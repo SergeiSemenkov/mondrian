@@ -150,6 +150,25 @@ public final class RolapWorkload {
         String message = failure.getMessage();
         b.failure( failure.getClass().getName()
           + ( message == null ? "" : ": " + ( message.length() > 300 ? message.substring( 0, 300 ) : message ) ) );
+        // The codes and the innermost cause's class (engine .126): what a reader needs to tell
+        // failures apart without the messages, which can quote values.
+        Throwable innermost = failure;
+        java.sql.SQLException sqlFailure = null;
+        for ( int i = 0; innermost != null && i < 20; i++ ) {
+          if ( sqlFailure == null && innermost instanceof java.sql.SQLException ) {
+            sqlFailure = (java.sql.SQLException) innermost;
+          }
+          if ( innermost.getCause() == null || innermost.getCause() == innermost ) {
+            break;
+          }
+          innermost = innermost.getCause();
+        }
+        if ( sqlFailure != null ) {
+          b.failureSqlState( sqlFailure.getSQLState() ).failureErrorCode( sqlFailure.getErrorCode() );
+        }
+        if ( innermost != null && innermost != failure ) {
+          b.failureCause( innermost.getClass().getName() );
+        }
       }
       if ( locus != null ) {
         b.component( locus.component );

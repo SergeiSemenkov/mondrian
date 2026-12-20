@@ -2909,6 +2909,27 @@ public class RolapCube extends CubeBase {
      * cube
      * @return Set of dimensions that do not exist (non joining) in this cube
      */
+    /** {@link #nonJoiningDimensions(RolapCube)}'s answers, per virtual cube. */
+    private final java.util.concurrent.ConcurrentHashMap<RolapCube, Set<Dimension>>
+        nonJoiningByVirtualCube = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * The dimensions of a virtual cube that this (base) cube does not have, remembered per virtual
+     * cube: a cube's dimensions are fixed once the schema has loaded (a changed schema is a new
+     * cube), and ValidMeasure asks for every cell it evaluates -- 5-10 % of query CPU on BI01's
+     * Monatsübersicht (JFR, 2026-12-20).
+     *
+     * @return an unmodifiable set, the same as
+     *     {@code nonJoiningDimensions(set of virtualCube's dimensions)}
+     */
+    public Set<Dimension> nonJoiningDimensions(RolapCube virtualCube) {
+        return nonJoiningByVirtualCube.computeIfAbsent(
+            virtualCube,
+            v -> Collections.unmodifiableSet(
+                nonJoiningDimensions(
+                    new HashSet<Dimension>(Arrays.asList(v.getDimensions())))));
+    }
+
     public Set<Dimension> nonJoiningDimensions(Set<Dimension> otherDims) {
         Dimension[] baseCubeDimensions = getDimensions();
         Set<String>  baseCubeDimNames = new HashSet<String>();

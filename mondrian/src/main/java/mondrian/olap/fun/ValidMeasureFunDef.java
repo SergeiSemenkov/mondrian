@@ -175,11 +175,9 @@ public class ValidMeasureFunDef extends FunDefBase
             List<Member> memberList)
         {
             List<Dimension> vMinusBDimensions = new ArrayList<Dimension>();
-            Set<Dimension> virtualCubeDims = new HashSet<Dimension>();
-            virtualCubeDims.addAll(Arrays.asList(virtualCube.getDimensions()));
-
+            // Remembered per (base cube, virtual cube): it was rebuilt for every cell.
             Set<Dimension> nonJoiningDims =
-                baseCube.nonJoiningDimensions(virtualCubeDims);
+                baseCube.nonJoiningDimensions(virtualCube);
 
             for (Dimension nonJoiningDim : nonJoiningDims) {
                 if (!isDimInMembersList(memberList, nonJoiningDim)) {
