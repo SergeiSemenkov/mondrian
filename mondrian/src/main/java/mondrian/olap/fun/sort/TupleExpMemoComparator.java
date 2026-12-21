@@ -14,20 +14,14 @@
 
 package mondrian.olap.fun.sort;
 
-import com.google.common.cache.Cache;
-import com.google.common.cache.CacheBuilder;
-import com.google.common.util.concurrent.UncheckedExecutionException;
 import mondrian.calc.Calc;
 import mondrian.olap.Evaluator;
 import mondrian.olap.Member;
 import mondrian.olap.Util;
-import mondrian.rolap.agg.CellRequestQuantumExceededException;
 import mondrian.util.CancellationChecker;
 
 import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.ExecutionException;
-import java.util.stream.Collectors;
 
 /**
  * Supports comparison of tuples, caching results such that .compare calls involving the same tuple do not result in
@@ -41,7 +35,9 @@ import java.util.stream.Collectors;
 // guava cache api was marked unstable in 17.0, but is consistent with the current, stable api
 @SuppressWarnings( "UnstableApiUsage" )
 abstract class TupleExpMemoComparator extends TupleComparator.TupleExpComparator {
-  Cache<List<Member>, Object> valueCache = CacheBuilder.newBuilder().maximumSize( 100000 ).build();
+  // A plain map (engine .128): one sort runs on one thread and has at most one entry per tuple;
+  // the Guava cache's locking and access-order bookkeeping showed in BI01's profile.
+  final java.util.Map<List<Member>, Object> valueCache = new java.util.HashMap<>();
 
   private int[] dependentHierarchiesIndices;
   private int count = 0;
@@ -52,28 +48,23 @@ abstract class TupleExpMemoComparator extends TupleComparator.TupleExpComparator
 
   // applies the Calc to a tuple, memorizing results
   protected Object eval( List<Member> key ) {
-    try {
-      return valueCache.get( key, () -> evaluateCalc( key ) );
-    } catch ( UncheckedExecutionException e ) {
-      if ( e.getCause() instanceof CellRequestQuantumExceededException ) {
-        // this exception can occur if evaluation required greater than
-        // mondrian.result.limit batched cells.  Throwing the exception
-        // results in currently batched cells being loaded, followed by
-        // another iteration.
-        // the guava Cache wraps the exception, but we want this one to percolate up.
-        throw CellRequestQuantumExceededException.INSTANCE;
-      }
-      throw e;
-    } catch ( ExecutionException e ) {
-      return evaluateCalc( key );
+    // CellRequestQuantumExceededException (more than mondrian.result.limit batched cells) goes
+    // straight up: the batched cells are loaded and the sort runs again.
+    Object value = valueCache.get( key );
+    if ( value == null ) {
+      value = evaluateCalc( key );
+      valueCache.put( key, value );
     }
+    return value;
   }
 
   private List<Member> dependentMembers( List<Member> tuple ) {
     getDependentHierarchiesIndices( tuple );
-    return Arrays.stream( dependentHierarchiesIndices )
-      .mapToObj( tuple::get )
-      .collect( Collectors.toList() );
+    final List<Member> members = new java.util.ArrayList<>( dependentHierarchiesIndices.length );
+    for ( int i : dependentHierarchiesIndices ) {
+      members.add( tuple.get( i ) );
+    }
+    return members;
   }
 
   private void getDependentHierarchiesIndices( List<Member> tuple ) {

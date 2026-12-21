@@ -31,13 +31,17 @@ public class CancellationChecker {
   {
     int checkCancelOrTimeoutInterval = MondrianProperties.instance()
         .CheckCancelOrTimeoutInterval.get();
-    if (execution != null) {
+    // The interval is tested before the lock: callers check once per
+    // iteration (a sort comparison, a cell), and only every Nth one checks;
+    // locking the execution for the others was 2-4 % of a sort-heavy query's
+    // CPU (BI01 CareManagement, JFR 2026-12-21). Execution.checkCancelOrTimeout
+    // is synchronized itself.
+    if (execution != null
+        && checkCancelOrTimeoutInterval > 0
+        && currentIteration % checkCancelOrTimeoutInterval == 0)
+    {
       synchronized (execution) {
-        if (checkCancelOrTimeoutInterval > 0
-            && currentIteration % checkCancelOrTimeoutInterval == 0)
-        {
-          execution.checkCancelOrTimeout();
-        }
+        execution.checkCancelOrTimeout();
       }
     }
   }

@@ -323,21 +323,75 @@ public class Sorter {
         tupleIterable.getArity(),
         Arrays.asList( tuples ) );
 
-    Comparator<List<Member>> comparator;
     if ( brk ) {
-      comparator =
-        new TupleExpMemoComparator.BreakTupleComparator( evaluator, exp, arity );
-      if ( desc ) {
-        comparator = Collections.reverseOrder( comparator );
-      }
+      sortTuplesByValue( evaluator, tuples, exp, desc );
     } else {
-      comparator =
-        new HierarchicalTupleComparator( evaluator, exp, arity, desc );
-
+      Arrays.sort( tuples, new HierarchicalTupleComparator( evaluator, exp, arity, desc ) );
     }
-    Arrays.sort( tuples, comparator );
     logTuples( tupleList, "Sorter.sortTuples" );
     return result;
+  }
+
+  /**
+   * A breaking sort of tuples on {@code exp} (BASC/BDESC), the key evaluated once per tuple and the
+   * tuples then sorted on the stored keys (engine .128). It was sorted with a comparator that, for
+   * each of the n log n comparisons, built both tuples' lists of members {@code exp} depends on and
+   * looked both up in a Guava cache (TupleExpMemoComparator): 15-20 % of a sort-heavy query's CPU
+   * (BI01 CareManagement, JFR 2026-12-21).
+   *
+   * <p>Same order: tuples whose dependent members are equal get the same key and compare equal (as
+   * the comparator's list-equality check made them), the comparisons are the same {@link
+   * #compareValues(Object, Object)}, and the sort is the same stable one. Each key is evaluated in a
+   * context set to the tuple's dependent members only, as before, and once per distinct list of
+   * them.
+   */
+  static void sortTuplesByValue( Evaluator evaluator, List<Member>[] tuples, Calc exp, boolean desc ) {
+    final int n = tuples.length;
+    final List<Member> first = tuples[ 0 ];
+    int[] dependent = new int[ first.size() ];
+    int count = 0;
+    for ( int i = 0; i < first.size(); i++ ) {
+      if ( exp.dependsOn( first.get( i ).getHierarchy() ) ) {
+        dependent[ count++ ] = i;
+      }
+    }
+    if ( count == 0 ) {
+      // Every tuple has the same key: a stable sort leaves them as they are.
+      return;
+    }
+    dependent = Arrays.copyOf( dependent, count );
+    final Execution execution = evaluator.getQuery().getStatement().getCurrentExecution();
+    final Map<List<Member>, Object> keys = new HashMap<>();
+    final Object[] values = new Object[ n ];
+    for ( int t = 0; t < n; t++ ) {
+      final List<Member> tuple = tuples[ t ];
+      final List<Member> key = new ArrayList<>( count );
+      for ( int i : dependent ) {
+        key.add( tuple.get( i ) );
+      }
+      Object value = keys.get( key );
+      if ( value == null ) {
+        CancellationChecker.checkCancelOrTimeout( t, execution );
+        evaluator.setContext( key );
+        value = exp.evaluate( evaluator );
+        if ( value == null ) {
+          value = Util.nullValue;
+        }
+        keys.put( key, value );
+      }
+      values[ t ] = value;
+    }
+    final Integer[] order = new Integer[ n ];
+    for ( int t = 0; t < n; t++ ) {
+      order[ t ] = t;
+    }
+    Arrays.sort( order, desc
+      ? ( a, b ) -> compareValues( values[ b ], values[ a ] )
+      : ( a, b ) -> compareValues( values[ a ], values[ b ] ) );
+    final List<Member>[] sorted = Arrays.copyOf( tuples, n );
+    for ( int t = 0; t < n; t++ ) {
+      tuples[ t ] = sorted[ order[ t ] ];
+    }
   }
 
   private static TupleList iterableToList( Evaluator evaluator, TupleCursor cursor ) {
