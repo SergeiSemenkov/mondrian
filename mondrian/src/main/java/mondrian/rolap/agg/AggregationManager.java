@@ -650,6 +650,26 @@ System.out.println(buf.toString());
         }
     }
 
+    /**
+     * The cache manager {@link #getCacheMgr} gives the connection, or null when that is a
+     * session's manager not created yet (engine .129): a query of a session without a manager
+     * has registered nothing anywhere, and ending it must not create one.
+     */
+    public SegmentCacheManager getExistingCacheMgr(RolapConnection connection) {
+        if (connection == null
+            || !MondrianProperties.instance().EnableSessionCaching.get())
+        {
+            return cacheMgr;
+        }
+        final String sessionId = connection.getConnectInfo().get("sessionId");
+        final mondrian.server.Session session =
+            mondrian.server.Session.getWithoutCheck(sessionId);
+        if (session == null) {
+            return cacheMgr;
+        }
+        return session.getSegmentCacheManager();
+    }
+
 }
 
 // End AggregationManager.java

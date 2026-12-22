@@ -66,6 +66,42 @@ abstract class MondrianOlap4jPreparedStatement
         this.cellSetMetaData = pair.right;
     }
 
+    /**
+     * Creates a prepared statement by parsing {@code mdx} as any kind of statement, with this
+     * statement as the owner of what is parsed (engine .129). XML/A Execute used to parse a
+     * statement once only to tell its kind and then again to execute it; it now parses once here.
+     *
+     * @param parsed receives what was parsed; only when it is a {@link Query} is this statement
+     *     ready to execute it
+     */
+    protected MondrianOlap4jPreparedStatement(
+        MondrianOlap4jConnection olap4jConnection,
+        final String mdx,
+        final QueryPart[] parsed)
+        throws OlapException
+    {
+        super(olap4jConnection);
+        this.mdx = mdx;
+        final mondrian.rolap.RolapConnection mondrianConnection =
+            getMondrianConnection();
+        // Not wrapped: a parse or validation error reaches the XML/A handler as it did from
+        // RolapConnection.parseStatement(String), with the same message.
+        parsed[0] = mondrian.server.Locus.execute(
+            mondrianConnection,
+            "Parsing statement",
+            new mondrian.server.Locus.Action<QueryPart>() {
+                public QueryPart execute() {
+                    return mondrianConnection.parseStatement(
+                        MondrianOlap4jPreparedStatement.this, mdx, null, false);
+                }
+            });
+        if (parsed[0] instanceof Query) {
+            this.query = (Query) parsed[0];
+            this.cellSetMetaData =
+                new MondrianOlap4jCellSetMetaData(this, this.query);
+        }
+    }
+
     // implement PreparedOlapStatement
 
     public CellSet executeQuery() throws OlapException {

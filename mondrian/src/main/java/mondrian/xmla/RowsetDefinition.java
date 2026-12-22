@@ -7460,10 +7460,9 @@ TODO: see above
             row.set(MemberType.name, member.getMemberType().ordinal());
             //row.set(MemberGuid.name, "");
             row.set(MemberCaption.name, member.getCaption());
-            row.set(
-                ChildrenCardinality.name,
-                member.getPropertyValue(
-                    Property.StandardMemberProperty.CHILDREN_CARDINALITY));
+            // A fixed estimate, as before. Engine .129: the member's CHILDREN_CARDINALITY is no
+            // longer read first only to be overwritten here; reading it loaded the member's
+            // children, one SQL statement per parent on a cold cache.
             row.set(ChildrenCardinality.name, 100);
 
             if (adjustedLevelDepth == 0) {

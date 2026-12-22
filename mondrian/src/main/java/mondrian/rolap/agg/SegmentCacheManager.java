@@ -245,7 +245,27 @@ public class SegmentCacheManager {
   /**
    * Executor with which to send requests to external caches.
    */
-  public final ExecutorService cacheExecutor =
+  /**
+   * Seconds an idle thread of {@link #cacheExecutor} or {@link #sqlExecutor} is kept (engine .129;
+   * system property {@code mondrian.rolap.agg.SegmentCacheManager.idleThreadSeconds}, default 60).
+   * Both pools have an unbounded queue, so they never grow past their core size, and their core
+   * threads used never to time out: with session caching each session's manager kept up to
+   * 20 SQL and 100 cache threads until the session ended. Idle threads now exit; how many can run
+   * at once is unchanged.
+   */
+  private static ExecutorService idleThreadsTimeOut( ExecutorService executor ) {
+    final long seconds =
+      Long.getLong( "mondrian.rolap.agg.SegmentCacheManager.idleThreadSeconds", 60L );
+    if ( executor instanceof java.util.concurrent.ThreadPoolExecutor && seconds > 0 ) {
+      final java.util.concurrent.ThreadPoolExecutor pool =
+        (java.util.concurrent.ThreadPoolExecutor) executor;
+      pool.setKeepAliveTime( seconds, java.util.concurrent.TimeUnit.SECONDS );
+      pool.allowCoreThreadTimeOut( true );
+    }
+    return executor;
+  }
+
+  public final ExecutorService cacheExecutor = idleThreadsTimeOut(
     Util.getExecutorService(
       // We use the same value for coreSize and maxSize
       // because that's the behavior we want. All extra
@@ -259,7 +279,7 @@ public class SegmentCacheManager {
       ( r, executor ) -> {
         throw MondrianResource.instance()
           .SegmentCacheLimitReached.ex();
-      } );
+      } ) );
 
   /**
    * Executor with which to execute SQL requests.
@@ -267,7 +287,7 @@ public class SegmentCacheManager {
    * <p>TODO: create using factory and/or configuration parameters. Executor
    * should be shared within MondrianServer or target JDBC database.
    */
-  public final ExecutorService sqlExecutor =
+  public final ExecutorService sqlExecutor = idleThreadsTimeOut(
     Util.getExecutorService(
       // We use the same value for coreSize and maxSize
       // because that's the behavior we want. All extra
@@ -281,7 +301,7 @@ public class SegmentCacheManager {
       ( r, executor ) -> {
         throw MondrianResource.instance()
           .SqlQueryLimitReached.ex();
-      } );
+      } ) );
 
   // NOTE: This list is only mutable for testing purposes. Would rather it
   // were immutable.
@@ -523,7 +543,15 @@ public class SegmentCacheManager {
   /**
    * Shuts down this cache manager and all active threads and indexes.
    */
+  /** Whether {@link #shutdown()} has been called (engine .129). */
+  public boolean isShutDown() {
+    return shutDown;
+  }
+
+  private volatile boolean shutDown;
+
   public void shutdown() {
+    shutDown = true;
     execute( new ShutdownCommand() );
     cacheExecutor.shutdown();
     sqlExecutor.shutdown();

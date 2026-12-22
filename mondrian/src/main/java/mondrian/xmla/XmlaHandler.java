@@ -1074,6 +1074,16 @@ public class XmlaHandler {
         }
     }
 
+    private static void closeQuietly(java.sql.Statement statement) {
+        if (statement != null) {
+            try {
+                statement.close();
+            } catch (SQLException e) {
+                // ignore
+            }
+        }
+    }
+
     private void checkedCanceled(XmlaRequest request) {
         String canceled = request.getProperties().get("CANCELED");
         if(canceled != null && canceled.equals("true")) {
@@ -1290,12 +1300,31 @@ public class XmlaHandler {
                 final mondrian.rolap.RolapConnection rolapConnection =
                         ((mondrian.olap4j.MondrianOlap4jConnection) connection).getMondrianConnection();
                 final String mdx = request.getStatement();
+                // A DAX query of several EVALUATEs is answered one EVALUATE at a time, one result
+                // each (engine .129): Power BI's batched matrix query sends two.
+                final List<String> daxStatements =
+                    mdx != null && XmlaUtil.isDaxQuery(mdx)
+                        ? XmlaUtil.DaxParserImpl_splitQuery(mdx)
+                        : null;
                 QueryPart queryPart = null;
-                if(mdx != null && !mdx.isEmpty()) {
-                    queryPart = rolapConnection.parseStatement(mdx);
+                // Parsed once (engine .129): a query comes back prepared on this connection and
+                // is executed from it below; it used to be parsed here only to tell its kind and
+                // then parsed again to execute it.
+                final PreparedOlapStatement[] prepared = new PreparedOlapStatement[1];
+                if(mdx != null && !mdx.isEmpty()
+                    && (daxStatements == null || daxStatements.size() == 1)) {
+                    queryPart = ((mondrian.olap4j.MondrianOlap4jConnection) connection)
+                        .parseStatement(mdx, prepared);
                 }
 
-                if (queryPart instanceof DrillThrough) {
+                if (daxStatements != null && daxStatements.size() > 1) {
+                    checkedCanceled(request);
+                    final List<QueryResult> results = new ArrayList<QueryResult>();
+                    result = new MultipleResults(results);
+                    for (String daxStatement : daxStatements) {
+                        results.add(executeQuery(request, daxStatement));
+                    }
+                } else if (queryPart instanceof DrillThrough) {
                     result = executeDrillThroughQuery(request);
                 } else if (queryPart instanceof CalculatedFormula) {
                     CalculatedFormula calculatedFormula = (CalculatedFormula)queryPart;
@@ -1373,8 +1402,19 @@ public class XmlaHandler {
                             (TransactionCommand) queryPart,
                             request.getSessionId());
                 } else {
-                    checkedCanceled(request);
-                    result = executeQuery(request);
+                    // A query: executed from the statement prepared above. Before .129 the
+                    // parse above was never closed either, and left one statement (with its
+                    // query and connection) in the server's statement map per Execute until the
+                    // XML/A session ended.
+                    try {
+                        checkedCanceled(request);
+                    } catch (RuntimeException e) {
+                        closeQuietly(prepared[0]);
+                        throw e;
+                    }
+                    result = prepared[0] != null
+                        ? executeQuery(request, mdx, connection, prepared[0])
+                        : executeQuery(request);
                 }
             }
 
@@ -1394,6 +1434,14 @@ public class XmlaHandler {
                             || Format.Tabular.name().equals(
                             request.getProperties().get(
                                     PropertyDefinition.Format.name()));
+            if (result instanceof MultipleResults) {
+                writeMultipleResults(writer, (MultipleResults) result, content);
+                writer.endElement(); // return
+                writer.endElement(); // ExecuteResponse
+                checkedCanceled(request);
+                writer.endDocument();
+                return;
+            }
             writer.startElement(
                     "root",
                     "xmlns",
@@ -2353,10 +2401,110 @@ public class XmlaHandler {
         }
     }
 
+    /**
+     * Results of several statements answered as one response, each in its own {@code root}
+     * inside a {@code results} element: a DAX query of several EVALUATEs.
+     */
+    private static final class MultipleResults implements QueryResult {
+        final List<QueryResult> results;
+
+        MultipleResults(List<QueryResult> results) {
+            this.results = results;
+        }
+
+        public void unparse(SaxWriter writer) {
+            throw new UnsupportedOperationException("written by writeMultipleResults");
+        }
+
+        public void metadata(SaxWriter writer) {
+            throw new UnsupportedOperationException("written by writeMultipleResults");
+        }
+
+        public void close() throws SQLException {
+            SQLException first = null;
+            for (QueryResult result : results) {
+                try {
+                    result.close();
+                } catch (SQLException e) {
+                    if (first == null) {
+                        first = e;
+                    }
+                }
+            }
+            if (first != null) {
+                throw first;
+            }
+        }
+    }
+
+    private static void writeMultipleResults(
+        SaxWriter writer, MultipleResults multiple, Content content)
+    {
+        writer.startElement("results", "xmlns", NS_XMLA_MULTIPLE_RESULTS);
+        try {
+            for (QueryResult result : multiple.results) {
+                writer.startElement(
+                    "root",
+                    "xmlns", NS_XMLA_ROWSET,
+                    "xmlns:xsi", NS_XSI,
+                    "xmlns:xsd", NS_XSD,
+                    "xmlns:EX", NS_XMLA_EX);
+                try {
+                    switch (content) {
+                    case Schema:
+                    case SchemaData:
+                        result.metadata(writer);
+                        break;
+                    }
+                    switch (content) {
+                    case Data:
+                    case SchemaData:
+                    case DataOmitDefaultSlicer:
+                    case DataIncludeDefaultSlicer:
+                        result.unparse(writer);
+                        break;
+                    }
+                } catch (XmlaException xex) {
+                    throw xex;
+                } catch (Throwable t) {
+                    throw new XmlaException(
+                        SERVER_FAULT_FC,
+                        HSB_EXECUTE_UNPARSE_CODE,
+                        HSB_EXECUTE_UNPARSE_FAULT_FS,
+                        t);
+                } finally {
+                    writer.endElement(); // root
+                }
+            }
+        } finally {
+            writer.endElement(); // results
+        }
+    }
+
     private QueryResult executeQuery(XmlaRequest request)
         throws XmlaException, OlapException
     {
-        final String mdx = request.getStatement();
+        return executeQuery(request, request.getStatement());
+    }
+
+    private QueryResult executeQuery(XmlaRequest request, String mdx)
+        throws XmlaException, OlapException
+    {
+        return executeQuery(request, mdx, null, null);
+    }
+
+    /**
+     * Executes a query. With {@code preparedConnection} and {@code prepared} given (engine .129),
+     * the query is the one already parsed on that connection to tell the statement's kind, and is
+     * executed without parsing it again.
+     */
+    private QueryResult executeQuery(
+        XmlaRequest request,
+        String mdx,
+        OlapConnection preparedConnection,
+        PreparedOlapStatement prepared)
+        throws XmlaException, OlapException
+    {
 
         if (LOGGER.isDebugEnabled()) {
             LOGGER.debug("mdx: \"" + mdx + "\"");
@@ -2372,11 +2520,14 @@ public class XmlaHandler {
         CellSet cellSet = null;
         boolean success = false;
         try {
-            connection =
-                getConnection(request, Collections.<String, String>emptyMap());
+            connection = preparedConnection != null
+                ? preparedConnection
+                : getConnection(request, Collections.<String, String>emptyMap());
             getExtra(connection).setPreferList(connection);
             try {
-                statement = connection.prepareOlapStatement(mdx);
+                statement = prepared != null
+                    ? prepared
+                    : connection.prepareOlapStatement(mdx);
             } catch (XmlaException ex) {
                 throw ex;
             } catch (Exception ex) {
@@ -2395,7 +2546,7 @@ public class XmlaHandler {
                     getResponseMimeType(request);
                 final MDDataSet dataSet;
                 boolean rowset =
-                        XmlaUtil.isDaxQuery(request.getStatement()) ||
+                        XmlaUtil.isDaxQuery(mdx) ||
                                 Format.Tabular.name().equals(
                                 request.getProperties().get(
                                         PropertyDefinition.Format.name()));
@@ -2550,7 +2701,16 @@ public class XmlaHandler {
         }
 
         public void close() throws SQLException {
-            cellSet.getStatement().getConnection().close();
+            // Engine .129: the statement too, then its connection. Closing only the connection
+            // left the statement (and its cell set) in the server's statement map until the
+            // XML/A session ended: one per Execute for as long as a report stayed open.
+            final org.olap4j.OlapStatement statement = cellSet.getStatement();
+            final java.sql.Connection connection = statement.getConnection();
+            try {
+                statement.close();
+            } finally {
+                connection.close();
+            }
         }
 
         private static Property rename(
@@ -3379,6 +3539,9 @@ public class XmlaHandler {
      */
     static class CellColumnHandler extends ColumnHandler {
 
+        /** The DATATYPE a calculated member gives its cells to be written as xsd:long. */
+        static final String INT64 = "Int64";
+
         CellColumnHandler(String name) {
             super(name);
         }
@@ -3400,6 +3563,19 @@ public class XmlaHandler {
             Object value = cell.getValue();
             final String dataType = (String)
                 cell.getPropertyValue(StandardCellProperty.DATATYPE);
+
+            // A column that declares DATATYPE 'Int64' is written xsd:long, as Analysis Services
+            // writes a DAX whole number. Power BI's batched matrix body (SUBSTITUTEWITHINDEX's
+            // ColumnIndex) needs it (Desktop 2.159, 2026-12-22): xsd:double failed with
+            // InvalidCastException in IndexBasedCorrelationGovernor, xsd:int with "Failed to get
+            // the value of the column" from the data reader; xsd:long renders. ValueInfo would
+            // write the small index as xsd:integer. Engine .129.
+            if (INT64.equals(dataType) && value instanceof Number) {
+                writer.startElement(encodedName, "xsi:type", XSD_LONG);
+                writer.characters(String.valueOf(((Number) value).longValue()));
+                writer.endElement();
+                return;
+            }
 
             final ValueInfo vi = new ValueInfo(dataType, value);
             final String valueType = vi.valueType;

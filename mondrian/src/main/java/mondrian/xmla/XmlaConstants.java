@@ -42,6 +42,12 @@ public interface XmlaConstants {
         "urn:schemas-microsoft-com:xml-analysis:mddataset";
     public static final String NS_XMLA_EMPTY =
         "urn:schemas-microsoft-com:xml-analysis:empty";
+    /**
+     * The {@code results} element of a response with several results: a DAX query of several
+     * EVALUATEs answers one {@code root} per EVALUATE inside it, as a Batch does.
+     */
+    public static final String NS_XMLA_MULTIPLE_RESULTS =
+        "http://schemas.microsoft.com/analysisservices/2003/xmla-multipleresults";
     public static final String NS_XMLA_ROWSET =
         "urn:schemas-microsoft-com:xml-analysis:rowset";
     public static final String NS_SQL = "urn:schemas-microsoft-com:xml-sql";

@@ -1409,14 +1409,11 @@ public class RolapResult extends ResultBase {
           pi++;
         }
       } else {
-        for ( List<Member> tuple : tupleList ) {
-          List<Member> measures = new ArrayList<Member>( statement.getQuery().getMeasuresMembers() );
-          for ( Member measure : measures ) {
-            if ( measure instanceof RolapBaseCubeMeasure ) {
-              RolapBaseCubeMeasure baseCubeMeasure = (RolapBaseCubeMeasure) measure;
-              if ( baseCubeMeasure.getAggregator() == RolapAggregator.DistinctCount ) {
-                processDistinctMeasureExpr( tuple, baseCubeMeasure );
-              }
+        final List<RolapBaseCubeMeasure> distinctCountMeasures = distinctCountMeasures();
+        if ( !distinctCountMeasures.isEmpty() ) {
+          for ( List<Member> tuple : tupleList ) {
+            for ( RolapBaseCubeMeasure measure : distinctCountMeasures ) {
+              processDistinctMeasureExpr( tuple, measure );
             }
           }
         }
@@ -1531,11 +1528,40 @@ public class RolapResult extends ResultBase {
         continue;
       }
       evaluator.setContext( measure );
+      // Engine .129: once per member. The rewrite flattens the member's expression into
+      // Aggregate({its leaf members}), and flattening that again gives the same members; but each
+      // call built, validated and -- being a new Exp, which the compiled-expression map keys by
+      // identity -- compiled a new expression, for every tuple of the axis at every stripe and
+      // pass, and every distinct-count measure. The context is still set as before.
+      if ( !distinctRewritten.add( member ) ) {
+        continue;
+      }
       List<Member> exprMembers = new ArrayList<Member>();
       processMemberExpr( member, exprMembers );
       ( (VisualTotalMember) member ).setExpression( evaluator, exprMembers );
     }
     return tuple;
+  }
+
+  /** VisualTotals members whose expression {@link #processDistinctMeasureExpr} has flattened. */
+  private final java.util.Set<Member> distinctRewritten =
+    java.util.Collections.newSetFromMap( new java.util.IdentityHashMap<Member, Boolean>() );
+
+  private List<RolapBaseCubeMeasure> distinctCountMeasures;
+
+  /** The query's distinct-count base measures, in the query's order; computed once. */
+  private List<RolapBaseCubeMeasure> distinctCountMeasures() {
+    if ( distinctCountMeasures == null ) {
+      final List<RolapBaseCubeMeasure> list = new ArrayList<RolapBaseCubeMeasure>();
+      for ( Member measure : statement.getQuery().getMeasuresMembers() ) {
+        if ( measure instanceof RolapBaseCubeMeasure
+          && ( (RolapBaseCubeMeasure) measure ).getAggregator() == RolapAggregator.DistinctCount ) {
+          list.add( (RolapBaseCubeMeasure) measure );
+        }
+      }
+      distinctCountMeasures = list;
+    }
+    return distinctCountMeasures;
   }
 
   private static void processMemberExpr( Object o, List<Member> exprMembers ) {

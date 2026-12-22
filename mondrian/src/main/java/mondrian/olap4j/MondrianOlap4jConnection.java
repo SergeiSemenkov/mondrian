@@ -515,6 +515,36 @@ public abstract class MondrianOlap4jConnection implements OlapConnection {
         return preparedStatement;
     }
 
+    /**
+     * Parses a statement once, as any kind of statement (engine .129). When it is a query,
+     * {@code prepared[0]} receives a prepared statement, registered with the server like one
+     * from {@link #prepareOlapStatement(String)}, that executes it without parsing it again;
+     * for any other kind no statement is left open and {@code prepared[0]} stays null.
+     *
+     * <p>XML/A Execute needs the kind before it can answer (a DRILLTHROUGH, a DMV query, a
+     * REFRESH CUBE, an UPDATE CUBE and the transaction commands each take another path), and used
+     * to parse every query twice to learn it: once on an internal statement, then again through
+     * {@link #prepareOlapStatement(String)}.
+     *
+     * @param mdx Statement text, MDX or DAX
+     * @param prepared Array of length 1 receiving the prepared statement of a query
+     * @return What was parsed
+     */
+    public QueryPart parseStatement(
+        String mdx,
+        PreparedOlapStatement[] prepared)
+        throws OlapException
+    {
+        final QueryPart[] parsed = new QueryPart[1];
+        final MondrianOlap4jPreparedStatement statement =
+            factory.newParsedStatement(mdx, this, parsed);
+        if (parsed[0] instanceof Query) {
+            mondrianServer.addStatement(statement);
+            prepared[0] = statement;
+        }
+        return parsed[0];
+    }
+
     public MdxParserFactory getParserFactory() {
         return new MdxParserFactory() {
             public MdxParser createMdxParser(OlapConnection connection) {

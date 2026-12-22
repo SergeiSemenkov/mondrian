@@ -682,6 +682,15 @@ class FactoryJdbc4Plus {
             super(olap4jConnection, mdx);
         }
 
+        public AbstractPreparedStatement(
+            MondrianOlap4jConnection olap4jConnection,
+            String mdx,
+            mondrian.olap.QueryPart[] parsed)
+            throws OlapException
+        {
+            super(olap4jConnection, mdx, parsed);
+        }
+
         public CellSetMetaData getMetaData() {
             return super.getMetaData();
         }

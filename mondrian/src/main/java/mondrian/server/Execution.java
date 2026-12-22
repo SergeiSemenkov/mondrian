@@ -389,17 +389,34 @@ public class Execution {
   public void unregisterSegmentRequests() {
     // We also have to cancel all requests for the current segments.
     final Locus locus = new Locus( this, "Execution.unregisterSegmentRequests", "cleaning up segment registrations" );
-    final SegmentCacheManager mgr = locus.getServer().getAggregationManager().getCacheMgr(null);
-    mgr.execute( new SegmentCacheManager.Command<Void>() {
-      public Void call() throws Exception {
-        mgr.getIndexRegistry().cancelExecutionSegments( Execution.this );
-        return null;
-      }
+    // Engine .129: the manager the query registered with -- its session's, with session caching.
+    // This used getCacheMgr(null), always the server's global manager, so with session caching a
+    // cancelled or timed-out query never cancelled its segment SQL, and its registrations stayed
+    // in the session's index.
+    final SegmentCacheManager mgr =
+      locus.getServer().getAggregationManager().getExistingCacheMgr( statement.getMondrianConnection() );
+    if ( mgr == null ) {
+      return;
+    }
+    try {
+      mgr.execute( new SegmentCacheManager.Command<Void>() {
+        public Void call() throws Exception {
+          mgr.getIndexRegistry().cancelExecutionSegments( Execution.this );
+          return null;
+        }
 
-      public Locus getLocus() {
-        return locus;
+        public Locus getLocus() {
+          return locus;
+        }
+      } );
+    } catch ( RuntimeException | Error e ) {
+      // A session's manager is shut down when the session closes, and then refuses commands; a
+      // query ending after that has nothing left to unregister. The global manager never shuts
+      // down while queries run, so this did not arise before .129.
+      if ( !mgr.isShutDown() ) {
+        throw e;
       }
-    } );
+    }
   }
 
   public final long getStartTime() {

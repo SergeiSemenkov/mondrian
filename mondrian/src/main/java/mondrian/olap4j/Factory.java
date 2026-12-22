@@ -84,6 +84,23 @@ interface Factory {
         MondrianOlap4jConnection olap4jConnection);
 
     /**
+     * Creates a prepared statement by parsing any kind of statement once
+     * (engine .129, XML/A Execute).
+     *
+     * @param mdx Statement text
+     * @param olap4jConnection Connection
+     * @param parsed Receives what was parsed
+     * @return Prepared statement, ready to execute only when what was parsed
+     *     is a query
+     * @throws org.olap4j.OlapException on database error
+     */
+    MondrianOlap4jPreparedStatement newParsedStatement(
+        String mdx,
+        MondrianOlap4jConnection olap4jConnection,
+        mondrian.olap.QueryPart[] parsed)
+        throws OlapException;
+
+    /**
      * Creates a prepared statement.
      *
      * @param mdx MDX query text

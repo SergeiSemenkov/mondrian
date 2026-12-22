@@ -70,6 +70,16 @@ class FactoryJdbc41Impl implements Factory {
         return new MondrianOlap4jPreparedStatementJdbc41(olap4jConnection, mdx);
     }
 
+    public MondrianOlap4jPreparedStatement newParsedStatement(
+        String mdx,
+        MondrianOlap4jConnection olap4jConnection,
+        mondrian.olap.QueryPart[] parsed)
+        throws OlapException
+    {
+        return new MondrianOlap4jPreparedStatementJdbc41(
+            olap4jConnection, mdx, parsed);
+    }
+
     public MondrianOlap4jDatabaseMetaData newDatabaseMetaData(
         MondrianOlap4jConnection olap4jConnection,
         RolapConnection mondrianConnection)
@@ -186,6 +196,15 @@ class FactoryJdbc41Impl implements Factory {
             throws OlapException
         {
             super(olap4jConnection, mdx);
+        }
+
+        public MondrianOlap4jPreparedStatementJdbc41(
+            MondrianOlap4jConnection olap4jConnection,
+            String mdx,
+            mondrian.olap.QueryPart[] parsed)
+            throws OlapException
+        {
+            super(olap4jConnection, mdx, parsed);
         }
 
         public void closeOnCompletion() throws SQLException {

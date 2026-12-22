@@ -12,7 +12,12 @@ import java.util.Map.Entry;
  * - maxEntries <= 0 : unbounded
  * - maxEntries  > 0 : evict eldest entry when size exceeds maxEntries
  *
- * Thread-safety is provided by SmartCacheImpl's read/write lock.
+ * Thread-safety is provided by SmartCacheImpl's read/write lock. {@code get} runs under the read
+ * lock, so several threads read at once; an access-ordered LinkedHashMap relinks its entries on
+ * every get, which concurrent readers corrupt (lost entries, a cycle that an iteration in
+ * {@code execute} never leaves). Engine .129: the map is access-ordered only when it is bounded
+ * (the order is what picks the entry to evict), and then its gets are serialized on the map;
+ * an unbounded cache keeps insertion order and reads without a second lock.
  */
 public class StrongSmartCache<K, V> extends SmartCacheImpl<K, V> {
     private final int maxEntries;
@@ -24,7 +29,7 @@ public class StrongSmartCache<K, V> extends SmartCacheImpl<K, V> {
 
     public StrongSmartCache(final int maxEntries) {
         this.maxEntries = maxEntries;
-        this.cache = new LinkedHashMap<K, V>(16, 0.75f, true) {
+        this.cache = new LinkedHashMap<K, V>(16, 0.75f, maxEntries > 0) {
             @Override
             protected boolean removeEldestEntry(Entry<K, V> eldest) {
                 return StrongSmartCache.this.maxEntries > 0
@@ -45,6 +50,11 @@ public class StrongSmartCache<K, V> extends SmartCacheImpl<K, V> {
 
     @Override
     protected V getImpl(K key) {
+        if (maxEntries > 0) {
+            synchronized (cache) {
+                return cache.get(key);
+            }
+        }
         return cache.get(key);
     }
 

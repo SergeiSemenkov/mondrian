@@ -547,7 +547,11 @@ public class SegmentCacheIndexImpl implements SegmentCacheIndex {
     public Future<SegmentBody> getFuture(Execution exec, SegmentHeader header) {
         checkThread();
         HeaderInfo hi = headerMap.get(header);
-        if (!hi.clients.contains(exec)) {
+        // Engine .129: only while the segment is loading. The list says who still waits for the
+        // load (cancel() fails a load nobody waits for), and a finished load clears it; added to
+        // a loaded segment, an execution stayed in the list until the segment left the cache,
+        // one more for every query that read it.
+        if (hi.slot != null && !hi.slot.isDone() && !hi.clients.contains(exec)) {
             hi.clients.add(exec);
         }
         return hi.slot;

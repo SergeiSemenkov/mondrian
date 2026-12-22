@@ -292,13 +292,31 @@ public class Session
         closeInternal(sessionId);
     }
 
-    private SegmentCacheManager segmentCacheManager = null;
+    private volatile SegmentCacheManager segmentCacheManager = null;
+
+    /**
+     * The session's segment cache manager, created on first use. Engine .129: created under the
+     * session's lock. Power BI sends a new session's first visuals at once; unlocked, two of them
+     * could each create a manager, and the one that lost kept its actor thread and thread pools
+     * running for ever while its segments were invisible to the other's queries.
+     */
+    /** The session's segment cache manager, or null if none was created yet. */
+    public SegmentCacheManager getSegmentCacheManager() {
+        return this.segmentCacheManager;
+    }
 
     public SegmentCacheManager getOrCreateSegmentCacheManager(MondrianServer server){
-        if(this.segmentCacheManager == null) {
-            this.segmentCacheManager = new SegmentCacheManager(server);
+        SegmentCacheManager manager = this.segmentCacheManager;
+        if (manager == null) {
+            synchronized (this) {
+                manager = this.segmentCacheManager;
+                if (manager == null) {
+                    manager = new SegmentCacheManager(server);
+                    this.segmentCacheManager = manager;
+                }
+            }
         }
-        return this.segmentCacheManager;
+        return manager;
     }
 
     private Scenario scenario = null;

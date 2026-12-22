@@ -774,6 +774,45 @@ way too noisy
         }
     }
 
+    /**
+     * The statements a DAX query is answered as, one per EVALUATE (each with the query's DEFINE
+     * block), from the DAX module's {@code DaxParserImpl.splitQuery}. A query with fewer than two
+     * EVALUATEs, or a module without that method, is the query itself.
+     */
+    private static final java.util.regex.Pattern EVALUATE_KEYWORD =
+        java.util.regex.Pattern.compile("(?i)\\bEVALUATE\\b");
+
+    public static java.util.List<String> DaxParserImpl_splitQuery(String queryString)
+        throws OlapException
+    {
+        java.util.regex.Matcher evaluate = EVALUATE_KEYWORD.matcher(queryString);
+        int count = 0;
+        while (count < 2 && evaluate.find()) {
+            count++;
+        }
+        if (count < 2) {
+            return java.util.Collections.singletonList(queryString);
+        }
+        try {
+            Class<?> clazz = Class.forName("emondrian.dax.DaxParserImpl", true,
+                mondrian.xmla.MondrianModuleServletRegistrar.modulesLoader);
+            java.lang.reflect.Method method = clazz.getMethod("splitQuery", String.class);
+            @SuppressWarnings("unchecked")
+            java.util.List<String> parts =
+                (java.util.List<String>) method.invoke(null, queryString);
+            return parts;
+        } catch (ClassNotFoundException e) {
+            throw newDaxModuleException("The emondrian DAX module was not found.", e);
+        } catch (NoSuchMethodException e) {
+            // A module older than modules 0.0.0.149: it parses the query whole, as before.
+            return java.util.Collections.singletonList(queryString);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw newModuleFailure(e);
+        } catch (Exception e) {
+            throw newDaxModuleException("The emondrian DAX module could not be called.", e);
+        }
+    }
+
     public static Exp DaxParserImpl_parseExpression(
             MdxParserValidator.QueryPartFactory factory,
             Statement statement,
