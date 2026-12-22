@@ -156,6 +156,38 @@ public class IifFunDef extends FunDefBase {
             }
         };
 
+    // IIf(<Logical Expression>, <DateTime Expression>, <DateTime Expression>)
+    // There was none: IIf(<total row>, NULL, <date key>), the DAX layer's blanking of a date
+    // column on a ROLLUP subtotal row, failed with "No function matches signature
+    // 'IIf(<Logical Expression>, <Null>, <DateTime>)'" (Wechsler BI01, Super DAX tables
+    // grouped by VertragVon/VertragBis, 2026-12-22). Engine .130.
+    static final FunDefBase DATETIME_INSTANCE =
+        new IifFunDef(
+            "IIf",
+            "Returns one of two date-time values determined by a logical test.",
+            "fDbDD")
+        {
+            public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler)
+            {
+                final BooleanCalc booleanCalc =
+                    compiler.compileBoolean(call.getArg(0));
+                final Calc calc1 = compiler.compileScalar(call.getArg(1), true);
+                final Calc calc2 = compiler.compileScalar(call.getArg(2), true);
+                return new GenericCalc(call) {
+                    public Object evaluate(Evaluator evaluator) {
+                        final boolean b =
+                            booleanCalc.evaluateBoolean(evaluator);
+                        Calc calc = b ? calc1 : calc2;
+                        return calc.evaluate(evaluator);
+                    }
+
+                    public Calc[] getCalcs() {
+                        return new Calc[] {booleanCalc, calc1, calc2};
+                    }
+                };
+            }
+        };
+
     // IIf(<Logical Expression>, <Tuple Expression>, <Tuple Expression>)
     static final FunDefBase TUPLE_INSTANCE =
         new IifFunDef(

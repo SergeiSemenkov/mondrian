@@ -733,6 +733,7 @@ public class BuiltinFunTable extends FunTableImpl {
 
         builder.define(IifFunDef.STRING_INSTANCE);
         builder.define(IifFunDef.NUMERIC_INSTANCE);
+        builder.define(IifFunDef.DATETIME_INSTANCE);
         builder.define(IifFunDef.TUPLE_INSTANCE);
         builder.define(IifFunDef.BOOLEAN_INSTANCE);
         builder.define(IifFunDef.MEMBER_INSTANCE);
