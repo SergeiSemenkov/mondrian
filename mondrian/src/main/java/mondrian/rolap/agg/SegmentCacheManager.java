@@ -1645,7 +1645,7 @@ public class SegmentCacheManager {
     public SegmentCacheIndex getIndex( RolapStar star ) {
       final RolapSchema schema = star.getSchema();
       synchronized ( indexes ) {
-        final SegmentCacheIndex closed = schema.getClosedSessionIndex();
+        final SegmentCacheIndex closed = schema.getClosedSessionIndex( this );
         if ( closed != null ) {
           return closed;
         }
@@ -1657,10 +1657,11 @@ public class SegmentCacheManager {
             "SegmentCacheManager.SegmentCacheIndexRegistry.getIndex: Creating New Index "
               + System.identityHashCode( index ) );
           final String sessionId = schema.getSessionId();
-          if ( sessionId != null
+          if ( schema.isRetired() || sessionId != null
             && mondrian.server.Session.getWithoutCheck( sessionId ) == null ) {
-            // Nothing would ever remove an entry made after the session's end.
-            schema.setClosedSessionIndex( index );
+            // Nothing would ever remove an entry made after the session's end, and one of a
+            // replaced copy would be taken for its successor's.
+            schema.setClosedSessionIndex( this, index );
             return index;
           }
           indexes.put( key, index );
@@ -1686,9 +1687,20 @@ public class SegmentCacheManager {
         final Map<SchemaKey, RolapSchema> schemas = sessionSchemas.remove( sessionId );
         if ( schemas != null ) {
           for ( Map.Entry<SchemaKey, RolapSchema> entry : schemas.entrySet() ) {
-            entry.getValue().setClosedSessionIndex( indexes.remove( entry.getKey() ) );
+            entry.getValue().setClosedSessionIndex( this, indexes.remove( entry.getKey() ) );
           }
         }
+      }
+    }
+
+    /**
+     * Lets go of the index of a common copy that is being replaced (engine .133), as
+     * {@link #closeSession} does for a session's: the next copy has the same key, and must not
+     * find the index of this one.
+     */
+    public void detach( RolapSchema schema ) {
+      synchronized ( indexes ) {
+        schema.setClosedSessionIndex( this, indexes.remove( schema.getKey() ) );
       }
     }
 
@@ -1713,7 +1725,7 @@ public class SegmentCacheManager {
       synchronized ( indexes ) {
         list = new ArrayList<>( indexes.values() );
         final SegmentCacheIndex closed =
-          exec.getMondrianStatement().getMondrianConnection().getSchema().getClosedSessionIndex();
+          exec.getMondrianStatement().getMondrianConnection().getSchema().getClosedSessionIndex( this );
         if ( closed != null ) {
           list.add( closed );
         }

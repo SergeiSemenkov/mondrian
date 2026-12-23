@@ -19,6 +19,7 @@ import mondrian.olap4j.MondrianOlap4jDriver;
 import mondrian.rolap.RolapConnection;
 import mondrian.rolap.RolapConnectionProperties;
 import mondrian.rolap.RolapSchema;
+import mondrian.rolap.RolapSchemaPool;
 import mondrian.spi.CatalogLocator;
 import mondrian.tui.XmlaSupport;
 import mondrian.util.ClassResolver;
@@ -34,6 +35,7 @@ import org.olap4j.OlapException;
 import org.olap4j.OlapWrapper;
 import org.olap4j.impl.Olap4jUtil;
 
+import java.lang.ref.Reference;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -239,9 +241,17 @@ public class FileRepository implements Repository {
           throw new OlapException("Cannot find mondrian olap4j driver.");
       }
 
-      final java.sql.Connection connection =
-          java.sql.DriverManager.getConnection(connectString, properties);
-      return ((OlapWrapper) connection).unwrap(OlapConnection.class);
+      try {
+        final java.sql.Connection connection =
+            java.sql.DriverManager.getConnection(connectString, properties);
+        return ((OlapWrapper) connection).unwrap(OlapConnection.class);
+      } finally {
+        // The lock box holds the entry weakly and the properties carry only its
+        // moniker. Being in scope does not keep it: in compiled code a garbage
+        // collection here removed it, and the request failed with "No server
+        // instance has id '$...'".
+        Reference.reachabilityFence(entry);
+      }
     }
 
     public void shutdown() {
@@ -313,6 +323,8 @@ public class FileRepository implements Repository {
                             + "="
                             + xmlCatalog.definition;
                     }
+                    connectString =
+                        withSharedSession(xmlCatalog, connectString);
                     final CatalogInfo catalogInfo =
                         new CatalogInfo(
                             xmlCatalog.name,
@@ -326,6 +338,70 @@ public class FileRepository implements Repository {
             this.serverInfo = serverInfo;
             return serverInfo;
         }
+    }
+
+    /**
+     * The connect string of a catalog with its <code>sharedSession</code> attribute applied. For
+     * whoever reads datasources.xml without this class too (the MCP and REST modules).
+     */
+    public static String withSharedSession(
+        DataSourcesConfig.Catalog xmlCatalog, String connectString)
+    {
+        return isSharedSession(xmlCatalog)
+            ? connectString + ";"
+                + RolapConnectionProperties.SharedSession.name() + "=true"
+            : connectString;
+    }
+
+    /** A value that is neither true nor false keeps the default, a session of its own. */
+    private static boolean isSharedSession(DataSourcesConfig.Catalog xmlCatalog) {
+        final String value = xmlCatalog.sharedSession;
+        if (value == null || value.trim().isEmpty()
+            || value.trim().equalsIgnoreCase("false"))
+        {
+            return false;
+        }
+        if (value.trim().equalsIgnoreCase("true")) {
+            return true;
+        }
+        LOGGER.warn(
+            "Catalog '" + xmlCatalog.name + "': sharedSession=\"" + value
+            + "\" is neither true nor false; each session keeps its own cache");
+        return false;
+    }
+
+    /**
+     * Resets the common session of a catalog declared
+     * <code>sharedSession="true"</code>: the next request of every session on it
+     * reads the schema and the data again (engine .133).
+     *
+     * @return how many copies were dropped; 0 when nothing was loaded
+     */
+    public int resetSharedSession(String catalogName) {
+        CatalogInfo catalog = null;
+        for (DatabaseInfo database : getServerInfo().datasourceMap.values()) {
+            catalog = database.catalogMap.get(catalogName);
+            if (catalog != null) {
+                break;
+            }
+        }
+        if (catalog == null) {
+            throw Util.newError("Unknown catalog '" + catalogName + "'");
+        }
+        final PropertyList properties = Util.parseConnectString(catalog.connectString);
+        if (!RolapConnection.isSharedSession(properties)) {
+            throw Util.newError(
+                "Catalog '" + catalogName + "' has no shared session to reset: each session has"
+                + " its own cache, and a new session reads the data again. To share one, set"
+                + " sharedSession=\"true\" on its <Catalog> in datasources.xml");
+        }
+        if (catalog.locator != null) {
+            properties.put(
+                RolapConnectionProperties.Catalog.name(),
+                catalog.locator.locate(
+                    properties.get(RolapConnectionProperties.Catalog.name())));
+        }
+        return RolapSchemaPool.instance().resetShared(properties);
     }
 
     public List<String> getCatalogNames(

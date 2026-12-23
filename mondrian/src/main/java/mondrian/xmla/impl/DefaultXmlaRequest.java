@@ -494,7 +494,8 @@ public class DefaultXmlaRequest
                 statement = XmlaUtil.textInElement(commandElements[0]).replaceAll("\\r", "");
                 drillthrough = statement.toUpperCase().indexOf("DRILLTHROUGH") != -1;
             }
-            else if(command != null && command.toUpperCase().equals("ALTER")) {
+            else if(command != null
+                && (command.toUpperCase().equals("ALTER") || command.toUpperCase().equals("CLEARCACHE"))) {
                 Element[] objectElements =
                         XmlaUtil.filterChildElements(
                                 commandElements[0],

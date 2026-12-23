@@ -60,6 +60,9 @@ public class RolapSchemaPool {
     private final java.util.concurrent.ConcurrentHashMap<Object, Object> buildLocks =
         new java.util.concurrent.ConcurrentHashMap<Object, Object>();
 
+    /** Stands for the session in the key of a catalog's common copy; no session has this id. */
+    private static final String SHARED_SESSION = "<shared>";
+
     private RolapSchemaPool() {
     }
 
@@ -103,8 +106,18 @@ public class RolapSchemaPool {
         final String jdbcUser,
         final String dataSourceStr,
         final DataSource dataSource,
-        final Util.PropertyList connectInfo)
+        final Util.PropertyList callerInfo)
     {
+        final boolean shared = RolapConnection.isSharedSession(callerInfo);
+        final Util.PropertyList connectInfo;
+        if (shared) {
+            // The common copy belongs to no session: with the id of the session that
+            // happened to load it, that session's end would take it away from the rest.
+            connectInfo = callerInfo.clone();
+            connectInfo.remove("sessionId");
+        } else {
+            connectInfo = callerInfo;
+        }
         final String connectionUuidStr = connectInfo.get(
             JdbcConnectionUuid.name());
         final boolean useSchemaPool =
@@ -116,8 +129,9 @@ public class RolapSchemaPool {
             Boolean.parseBoolean(
                 connectInfo.get(
                     RolapConnectionProperties.UseContentChecksum.name()));
-        final String sessionId = connectInfo.get(
-                "sessionId");
+        final String sessionId = shared
+            ? SHARED_SESSION
+            : connectInfo.get("sessionId");
         if (LOGGER.isDebugEnabled()) {
             LOGGER.debug(
                 "get: catalog=" + catalogUrl
@@ -487,10 +501,18 @@ public class RolapSchemaPool {
     }
 
     private void remove(SchemaKey key) {
+        remove(key, null);
+    }
+
+    /** With {@code only}, leaves the pool alone if the key names another copy by now. */
+    private void remove(SchemaKey key, RolapSchema only) {
         lock.writeLock().lock();
         RolapSchema schema = null;
         try {
             Reference<RolapSchema> ref = mapKeyToSchema.get(key);
+            if (only != null && (ref == null || ref.get() != only)) {
+                return;
+            }
             if (ref != null) {
                 schema = ref.get();
                 if (schema != null) {
@@ -505,6 +527,58 @@ public class RolapSchemaPool {
         if (schema != null) {
             schema.finalCleanUp();
         }
+    }
+
+    /**
+     * Drops the common copy of a catalog ({@link RolapConnectionProperties#SharedSession}):
+     * its members, native sets and cells. The next connection loads it anew. A query still
+     * running finishes on the old copy and leaves nothing behind for the new one.
+     *
+     * @param connectInfo The catalog's connect properties, its Catalog resolved
+     * @return how many copies were dropped
+     */
+    public int resetShared(Util.PropertyList connectInfo) {
+        int dropped = 0;
+        for (RolapSchema schema : getRolapSchemas()) {
+            final Util.PropertyList info = schema.getInternalConnection().getConnectInfo();
+            if (RolapConnection.isSharedSession(info)
+                && same(connectInfo, info, RolapConnectionProperties.Catalog)
+                && same(connectInfo, info, RolapConnectionProperties.Jdbc)
+                && same(connectInfo, info, RolapConnectionProperties.DataSource))
+            {
+                resetShared(schema);
+                dropped++;
+            }
+        }
+        return dropped;
+    }
+
+    private static boolean same(
+        Util.PropertyList a, Util.PropertyList b, RolapConnectionProperties property)
+    {
+        return java.util.Objects.equals(a.get(property.name()), b.get(property.name()));
+    }
+
+    private void resetShared(RolapSchema schema) {
+        // First: from here on a load in progress writes nothing to the segment cache, where the
+        // new copy, whose segments have the same headers, would read it.
+        schema.retire();
+        final RolapConnection connection = schema.getInternalConnection();
+        // Not schema.flushSegments(): the internal connection belongs to the engine's internal
+        // server, while the cells are with the server that answered the queries.
+        final java.util.Set<mondrian.olap.MondrianServer> servers =
+            new java.util.LinkedHashSet<>(mondrian.server.MondrianServerImpl.getServers());
+        servers.add(mondrian.olap.MondrianServer.forConnection(connection));
+        for (mondrian.olap.MondrianServer server : servers) {
+            final mondrian.olap.CacheControl control =
+                server.getAggregationManager().getCacheControl(connection, null);
+            for (RolapCube cube : schema.getCubeList()) {
+                control.flush(control.createMeasuresRegion(cube));
+            }
+            server.getAggregationManager().getCacheMgr(connection)
+                .getIndexRegistry().detach(schema);
+        }
+        remove(schema.key, schema);
     }
 
     void clear() {

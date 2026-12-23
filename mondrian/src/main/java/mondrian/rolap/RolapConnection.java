@@ -285,6 +285,18 @@ public class RolapConnection extends ConnectionBase {
     setRole( role );
   }
 
+  /** Whether connect properties ask for the catalog's common session, see
+   * {@link RolapConnectionProperties#SharedSession}. */
+  public static boolean isSharedSession( Util.PropertyList connectInfo ) {
+    return Boolean.parseBoolean(
+      connectInfo.get( RolapConnectionProperties.SharedSession.name() ) );
+  }
+
+  /** Whether this connection uses its catalog's common session. */
+  public boolean isSharedSession() {
+    return isSharedSession( connectInfo );
+  }
+
   /**
    * Whether an MDX Compatibility value exposes placeholder members: 0 and 1
    * do (SSAS treats 0 as 1), 2 does not; null -- the client said nothing --

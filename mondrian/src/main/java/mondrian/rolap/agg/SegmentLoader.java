@@ -230,7 +230,11 @@ public class SegmentLoader {
     // called cacheMgr.loadSucceeded. That call will allow the current
     // query to proceed.
     if ( !MondrianProperties.instance().DisableCaching.get() ) {
-      cacheMgr.compositeCache.put( header, body );
+      if ( star.getSchema().getInternalConnection().isSharedSession() ) {
+        star.getSchema().cacheUnlessRetired( () -> cacheMgr.compositeCache.put( header, body ) );
+      } else {
+        cacheMgr.compositeCache.put( header, body );
+      }
       cacheMgr.loadSucceeded( star, header, body );
     }
   }

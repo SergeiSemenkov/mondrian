@@ -355,6 +355,11 @@ public class XmlaHandler {
             props.put("Cube", cubeName);
         }
 
+        final Session ownSession = Session.getWithoutCheck(sessionId);
+        if (ownSession != null && ownSession.usesOwnCopy(catalogName)) {
+            props.put(mondrian.rolap.RolapConnectionProperties.SharedSession.name(), "false");
+        }
+
         OlapConnection connection = getConnection(
                 databaseName,
                 catalogName,
@@ -1112,6 +1117,19 @@ public class XmlaHandler {
         }
     }
 
+    private void resetSharedSession(XmlaRequest request, String catalogName) {
+        checkServerPermission(request, ServerPermissions.Capability.DATABASE_MANAGE);
+        if (connectionFactory instanceof mondrian.olap.MondrianServer) {
+            final mondrian.server.Repository repository =
+                ((mondrian.olap.MondrianServer) connectionFactory).getRepository();
+            if (repository instanceof FileRepository) {
+                ((FileRepository) repository).resetSharedSession(catalogName);
+                return;
+            }
+        }
+        throw Util.newError("This server has no datasources.xml");
+    }
+
     private void execute(
         XmlaRequest request,
         XmlaResponse response)
@@ -1268,6 +1286,12 @@ public class XmlaHandler {
                                 } finally {
                                     out.close();
                                 }
+                                if (rolapConnection1.isSharedSession()) {
+                                    // Nobody would get the saved schema otherwise: there
+                                    // is no new session of its own to load it.
+                                    mondrian.rolap.RolapSchemaPool.instance().resetShared(
+                                        rolapConnection1.getConnectInfo());
+                                }
                             }
                         } catch (org.olap4j.OlapException oe) {
                             throw new XmlaException(
@@ -1286,6 +1310,19 @@ public class XmlaHandler {
                     }
                 }
             }
+            else if(defaultXmlaRequest.getCommand().toUpperCase().equals("CLEARCACHE")) {
+                // <ClearCache><Object><DatabaseID>catalog</DatabaseID></Object></ClearCache>, as
+                // Analysis Services has it: resets the common session of a catalog declared
+                // sharedSession="true" (engine .133). Sessions of their own are not touched.
+                final ServerObject serverObject = defaultXmlaRequest.getServerObject();
+                final String catalogName =
+                    serverObject == null ? null : serverObject.getDatabaseID();
+                if (catalogName == null || catalogName.trim().isEmpty()) {
+                    throw Util.newError(
+                        "ClearCache needs the catalog: <Object><DatabaseID>...</DatabaseID></Object>");
+                }
+                resetSharedSession(request, catalogName.trim());
+            }
             else if(defaultXmlaRequest.getCommand().toUpperCase().equals("STATEMENT")
                 && (request.getStatement() == null || request.getStatement().trim().isEmpty())
                 && request.getProperties().get(PropertyDefinition.Catalog.name()) == null) {
@@ -1297,7 +1334,7 @@ public class XmlaHandler {
             else if(defaultXmlaRequest.getCommand().toUpperCase().equals("STATEMENT")) {
                 final OlapConnection connection = getConnection(request, Collections.<String, String>emptyMap());
                 ownConnections.add(connection);
-                final mondrian.rolap.RolapConnection rolapConnection =
+                mondrian.rolap.RolapConnection rolapConnection =
                         ((mondrian.olap4j.MondrianOlap4jConnection) connection).getMondrianConnection();
                 final String mdx = request.getStatement();
                 // A DAX query of several EVALUATEs is answered one EVALUATE at a time, one result
@@ -1329,6 +1366,23 @@ public class XmlaHandler {
                 } else if (queryPart instanceof CalculatedFormula) {
                     CalculatedFormula calculatedFormula = (CalculatedFormula)queryPart;
                     Formula formula = calculatedFormula.getFormula();
+                    if (rolapConnection.isSharedSession()) {
+                        // From here on this session has a copy of the catalog of its own.
+                        final String catalogName =
+                            request.getProperties().get(PropertyDefinition.Catalog.name());
+                        final Session session = Session.getWithoutCheck(request.getSessionId());
+                        if (session == null || catalogName == null) {
+                            throw Util.newError(
+                                "Creating a member or a set in a catalog with a shared session"
+                                + " needs a session and the Catalog property");
+                        }
+                        session.useOwnCopy(catalogName);
+                        final OlapConnection own =
+                            getConnection(request, Collections.<String, String>emptyMap());
+                        ownConnections.add(own);
+                        rolapConnection =
+                            ((mondrian.olap4j.MondrianOlap4jConnection) own).getMondrianConnection();
+                    }
                     final mondrian.rolap.RolapSchema schema = rolapConnection.getSchema();
                     final mondrian.rolap.RolapCube cube = (mondrian.rolap.RolapCube)
                             schema.lookupCube(calculatedFormula.getCubeName(), false);
@@ -1387,10 +1441,20 @@ public class XmlaHandler {
                     return;
                 } else if (queryPart instanceof Refresh) {
                     Refresh refresh = (Refresh)queryPart;
+                    if (rolapConnection.isSharedSession()) {
+                        // Everybody's cache: the whole of it is reset, by who may do that.
+                        checkServerPermission(
+                            request,
+                            ServerPermissions.Capability.DATABASE_MANAGE);
+                        rolapConnection.getSchema().lookupCube(refresh.getCubeName(), true);
+                        mondrian.rolap.RolapSchemaPool.instance().resetShared(
+                            rolapConnection.getConnectInfo());
+                    } else {
                     final mondrian.rolap.RolapSchema schema = rolapConnection.getSchema();
                     final mondrian.rolap.RolapCube cube = (mondrian.rolap.RolapCube)
                             schema.lookupCube(refresh.getCubeName(), true);
                     cube.flushCache(rolapConnection);
+                    }
                 } else if (queryPart instanceof Update) {
                     // Writeback lives in the emondrian writeback module, loaded from /modules -
                     // it is licence-gated and under active development there. See

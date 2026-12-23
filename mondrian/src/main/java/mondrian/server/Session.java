@@ -329,6 +329,22 @@ public class Session
         return manager;
     }
 
+    /**
+     * Catalogs with a shared session of which this session has a copy of its own, because it
+     * created a member or a set there (engine .133): those live in the schema copy, and in the
+     * common one every other user would see them.
+     */
+    private final java.util.Set<String> ownCopies =
+        java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    public void useOwnCopy(String catalogName) {
+        ownCopies.add(catalogName);
+    }
+
+    public boolean usesOwnCopy(String catalogName) {
+        return catalogName != null && ownCopies.contains(catalogName);
+    }
+
     private Scenario scenario = null;
 
     public void setScenario(Scenario scenario) {

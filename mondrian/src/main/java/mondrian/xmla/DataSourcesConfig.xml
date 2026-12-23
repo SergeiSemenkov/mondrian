@@ -147,6 +147,15 @@ This is the XML model for XMLA DataSources Configuration.
                 Name of the catalog.
             </Doc>
         </Attribute>
+        <Attribute name="sharedSession" required="false">
+            <Doc>
+                "true": every session on this catalog uses one common copy of
+                the schema and its caches, until it is reset by the XML/A
+                command ClearCache or by REFRESH CUBE. For a source that is
+                recalculated from time to time. By default ("false") each
+                session has its own.
+            </Doc>
+        </Attribute>
         <Object name="dataSourceInfo" type="DataSourceInfo" required="false">
             <Doc>
                 ConnectString of Mondrian (minus the catalog entry).

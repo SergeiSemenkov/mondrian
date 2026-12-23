@@ -518,14 +518,45 @@ public class RolapSchema implements Schema {
      * The segment index of a schema whose XML/A session has ended, or null (engine .131; see
      * SegmentCacheManager.SegmentCacheIndexRegistry.closeSession).
      */
-    private volatile mondrian.rolap.cache.SegmentCacheIndex closedSessionIndex;
+    private final java.util.Map<Object, mondrian.rolap.cache.SegmentCacheIndex>
+        closedSessionIndexes = new java.util.concurrent.ConcurrentHashMap<>();
 
-    public mondrian.rolap.cache.SegmentCacheIndex getClosedSessionIndex() {
-        return closedSessionIndex;
+    /**
+     * @param owner The registry asking. Each server has its own, with its own cells and its own
+     *     thread for its indexes, and XML/A and MCP are different servers (engine .133).
+     */
+    public mondrian.rolap.cache.SegmentCacheIndex getClosedSessionIndex(Object owner) {
+        return closedSessionIndexes.get(owner);
     }
 
-    public void setClosedSessionIndex(mondrian.rolap.cache.SegmentCacheIndex index) {
-        this.closedSessionIndex = index;
+    public void setClosedSessionIndex(
+        Object owner, mondrian.rolap.cache.SegmentCacheIndex index)
+    {
+        if (index != null) {
+            closedSessionIndexes.put(owner, index);
+        }
+    }
+
+    private volatile boolean retired;
+
+    /** Marks this copy as replaced (engine .133; see RolapSchemaPool.resetShared). */
+    synchronized void retire() {
+        retired = true;
+    }
+
+    public boolean isRetired() {
+        return retired;
+    }
+
+    /**
+     * Runs {@code put}, which writes a loaded segment to the segment cache, unless this copy of
+     * the schema was replaced: its successor finds segments there by the same headers. Under the
+     * lock, so that no put can be under way once {@link #retire} returns.
+     */
+    public synchronized void cacheUnlessRetired(Runnable put) {
+        if (!retired) {
+            put.run();
+        }
     }
 
     /** The XML/A session this copy of the schema belongs to, or null. */

@@ -635,7 +635,8 @@ System.out.println(buf.toString());
 
 
     public SegmentCacheManager getCacheMgr(RolapConnection connection)  {
-        if(connection == null || !MondrianProperties.instance().EnableSessionCaching.get()) {
+        if(connection == null || !MondrianProperties.instance().EnableSessionCaching.get()
+            || connection.isSharedSession()) {
             return cacheMgr;
         }
         else {
@@ -657,7 +658,8 @@ System.out.println(buf.toString());
      */
     public SegmentCacheManager getExistingCacheMgr(RolapConnection connection) {
         if (connection == null
-            || !MondrianProperties.instance().EnableSessionCaching.get())
+            || !MondrianProperties.instance().EnableSessionCaching.get()
+            || connection.isSharedSession())
         {
             return cacheMgr;
         }

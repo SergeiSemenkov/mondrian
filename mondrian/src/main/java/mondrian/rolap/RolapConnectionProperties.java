@@ -233,7 +233,17 @@ public enum RolapConnectionProperties {
    * scan every catalog the database connection has access to when
    * looking for aggregate tables.
    */
-  AggregateScanCatalog;
+  AggregateScanCatalog,
+
+  /**
+   * The "SharedSession" property, if true, makes the connection use the
+   * catalog's common copy of the schema and its caches instead of one of its
+   * XML/A session's own (engine .133). It is set from the
+   * <code>sharedSession</code> attribute of a <code>&lt;Catalog&gt;</code> in
+   * datasources.xml. The common copy stays until
+   * {@link RolapSchemaPool#resetShared}.
+   */
+  SharedSession;
 
   /**
    * Any property beginning with this value will be added to the
