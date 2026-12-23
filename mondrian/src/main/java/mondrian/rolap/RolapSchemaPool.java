@@ -341,6 +341,8 @@ public class RolapSchemaPool {
         final ByteString md5Bytes,
         final String pinTimeout)
     {
+        mapKeyToSchema.values().removeIf(ref -> ref.peek() == null);
+        mapMd5ToSchema.values().removeIf(ref -> ref.peek() == null);
         final ExpiringReference<RolapSchema> reference =
             new ExpiringReference<RolapSchema>(
                 schema, pinTimeout);
@@ -613,16 +615,24 @@ public class RolapSchemaPool {
     /**
      * Returns a list of schemas in this pool.
      *
+     * <p>Looking is not using: the schemas stay as free to be collected as
+     * they were. Monitoring comes here with every scrape of /metrics, and
+     * every closing session does; when that counted as a use, no schema in
+     * the pool was ever freed for lack of use (engine .137).</p>
+     *
      * @return List of schemas in this pool
      */
     public List<RolapSchema> getRolapSchemas() {
         lock.readLock().lock();
         try {
             List<RolapSchema> list = new ArrayList<RolapSchema>();
-            for (RolapSchema schema : Util.GcIterator
-                .over(mapKeyToSchema.values()))
-            {
-                list.add(schema);
+            // Entries of collected schemas are removed by putSchema, which
+            // holds the write lock; other threads are reading the map here.
+            for (ExpiringReference<RolapSchema> ref : mapKeyToSchema.values()) {
+                final RolapSchema schema = ref.peek();
+                if (schema != null) {
+                    list.add(schema);
+                }
             }
             return list;
         } finally {

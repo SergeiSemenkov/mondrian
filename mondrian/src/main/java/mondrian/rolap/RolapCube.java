@@ -1310,7 +1310,16 @@ public class RolapCube extends CubeBase {
                     public Query execute() {
                         final Query queryExp =
                             conn.parseQuery(queryString);
-                        queryExp.resolve();
+                        try {
+                            queryExp.resolve();
+                        } finally {
+                            // Its statement, or the server's list of open
+                            // statements keeps this schema for ever. Closing
+                            // the schema's session cleared it; the common copy
+                            // of a sharedSession catalog has none, so every
+                            // reset left a schema behind (engine .137).
+                            queryExp.close();
+                        }
                         return queryExp;
                     }
                 });

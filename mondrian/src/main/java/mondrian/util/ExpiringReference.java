@@ -31,6 +31,9 @@ public class ExpiringReference<T> extends SoftReference<T> {
     T hardRef;
     long expiry = Long.MIN_VALUE;
 
+    /** The same referent, for {@link #peek}. */
+    private final WeakReference<T> weakRef;
+
     /**
      * A Timer object to execute what we need to do.
      */
@@ -47,6 +50,7 @@ public class ExpiringReference<T> extends SoftReference<T> {
      */
     public ExpiringReference(T ref, String timeout) {
         super(ref);
+        this.weakRef = new WeakReference<T>(ref);
         setTimer(ref, timeout);
     }
 
@@ -106,6 +110,15 @@ public class ExpiringReference<T> extends SoftReference<T> {
                 }
             }
         };
+    }
+
+    /**
+     * Returns the referent, or null if it was collected, without counting as
+     * a use of it. The JVM frees a softly held object once it has not been
+     * used for a while, and {@link #get} is such a use.
+     */
+    public T peek() {
+        return weakRef.get();
     }
 
     public synchronized T get() {
