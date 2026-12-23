@@ -1126,6 +1126,48 @@ public class RolapHierarchy extends HierarchyBase {
     }
 
     /**
+     * The members a role sees of what {@code member} stands for: the member
+     * itself when all of it is visible; else, under rollupPolicy "partial", the
+     * lowest members the role's grants reach, and under "hidden" none.
+     */
+    public static List<Member> visibleMembers(
+        Evaluator evaluator,
+        HierarchyAccess access,
+        Member member)
+    {
+        Member source = member;
+        if (source instanceof mondrian.olap.fun.VisualTotalsFunDef.VisualTotalMember) {
+            source =
+                ((mondrian.olap.fun.VisualTotalsFunDef.VisualTotalMember)
+                    source).getMember();
+        }
+        if (source instanceof LimitedRollupMember) {
+            source = ((LimitedRollupMember) source).member;
+        }
+        if (source.isCalculated()
+            || (access.getAccess(source) == Access.ALL
+                && !access.hasInaccessibleDescendants(source)))
+        {
+            return Collections.singletonList(member);
+        }
+        if (access.getRollupPolicy() == Role.RollupPolicy.HIDDEN) {
+            return Collections.emptyList();
+        }
+        final int savepoint = evaluator.savepoint();
+        try {
+            evaluator.setNonEmpty(false);
+            return ((RolapHierarchy) source.getHierarchy())
+                .getLowestMembersForAccess(
+                    evaluator,
+                    access,
+                    FunUtil.getNonEmptyMemberChildrenWithDetails(
+                        evaluator, source));
+        } finally {
+            evaluator.restore(savepoint);
+        }
+    }
+
+    /**
      * A hierarchy is ragged if it contains one or more levels with hidden
      * members.
      */

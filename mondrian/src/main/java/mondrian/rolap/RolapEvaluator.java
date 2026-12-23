@@ -830,6 +830,7 @@ public class RolapEvaluator implements Evaluator {
             throw Util.unexpected( root.solveOrderMode );
         }
     }
+    maxSolveMember = measureBeforeRoleRollup( maxSolveMember );
     final int savepoint = savepoint();
     final boolean outermost = calcBaseMembers == null;
     if ( outermost ) {
@@ -1243,6 +1244,27 @@ public class RolapEvaluator implements Evaluator {
     return measureCalc;
   }
 
+  /**
+   * The total a role with rollupPolicy "partial" sees (a {@link RolapHierarchy.LimitedRollupMember}) stands for a
+   * stored member, and aggregates the measure over the members the role sees. A calculated measure without an
+   * aggregator cannot be aggregated ("Could not find an aggregator in the current evaluation context"): it is
+   * expanded first, and the stored measures of its formula are aggregated then, as without a role. A measure that
+   * itself contains Aggregate, as DAX's CALCULATE compiles to, used to lose to the role's total.
+   */
+  private RolapCalculation measureBeforeRoleRollup( RolapCalculation maxSolveMember ) {
+    if ( !( maxSolveMember instanceof RolapHierarchy.LimitedRollupMember ) ) {
+      return maxSolveMember;
+    }
+    for ( int i = 0; i < calculationCount; i++ ) {
+      final RolapCalculation calculation = calculations[i];
+      if ( calculation != maxSolveMember && calculation.getHierarchyOrdinal() == 0
+          && getProperty( Property.AGGREGATION_TYPE.name, null ) == null ) {
+        return calculation;
+      }
+    }
+    return maxSolveMember;
+  }
+
   private RolapCalculation getAbsoluteMaxSolveOrder() {
     // Find member with the highest solve order.
     RolapCalculation maxSolveMember = calculations[0];
@@ -1538,6 +1560,15 @@ public class RolapEvaluator implements Evaluator {
       }
     }
     return moved;
+  }
+
+  /** The members this evaluator aggregates over on {@code hierarchy} are what a role sees of its total. */
+  public final void markRoleRollup( Hierarchy hierarchy ) {
+    final int ordinal = ( (RolapHierarchy) hierarchy ).getOrdinalInCube();
+    final boolean[] rollups =
+        roleRollupHierarchies == null ? new boolean[currentMembers.length] : roleRollupHierarchies.clone();
+    rollups[ordinal] = true;
+    roleRollupHierarchies = rollups;
   }
 
   /** Whether {@code member} is one the role's total for its hierarchy is adding up. */

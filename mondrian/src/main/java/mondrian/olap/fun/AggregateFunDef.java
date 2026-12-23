@@ -18,6 +18,7 @@ import mondrian.olap.*;
 import mondrian.olap.Role.RollupPolicy;
 import mondrian.rolap.RolapAggregator;
 import mondrian.rolap.RolapEvaluator;
+import mondrian.rolap.RolapHierarchy;
 
 import org.apache.logging.log4j.Logger;
 import org.apache.logging.log4j.LogManager;
@@ -127,7 +128,9 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
             final int savepoint = evaluator.savepoint();
             try {
                 TupleList list = evaluateCurrentList(listCalc, evaluator);
-                if (definition != null) {
+                // Not under a role that restricts a hierarchy of the set: the
+                // definition, in SQL, would find the members it hides too.
+                if (definition != null && !isRestricted(evaluator, list)) {
                     int min = tupleSubqueryMinTuples();
                     if (min > 0 && list.size() >= min) {
                         list = new mondrian.calc.impl.DefinedTupleList(
@@ -192,6 +195,8 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
 
             // All that follows is logic for distinct count. It's not like the
             // other aggregators.
+            final TupleList unrestricted = tupleList;
+            tupleList = visibleToRole(evaluator, tupleList);
             // An empty set aggregates to an empty cell, as Sum's rollup gives.
             // DoubleNull is FunUtil's internal marker for "no value" among
             // doubles; returned as the cell's value it reached clients as the
@@ -242,6 +247,9 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
             // and create a lambda function containing the members.
             Evaluator evaluator2 =
                 evaluator.pushAggregation(tupleList);
+            if (tupleList != unrestricted) {
+                markRoleTotals(evaluator2, unrestricted);
+            }
             // cancel nonEmpty context
             evaluator2.setNonEmpty(false);
             return evaluator2.evaluateCurrent();
@@ -257,22 +265,130 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
             Evaluator evaluator,
             TupleList tupleList)
         {
-            // If members of this hierarchy are controlled by a role which
-            // enforces a rollup policy of partial, we cannot safely
-            // optimize the tuples list as it might end up rolling up to
-            // the parent while not all children are actually accessible.
+            // If members of this hierarchy are controlled by a role, we
+            // cannot safely optimize the tuples list as it might end up
+            // rolling up to the parent while not all children are actually
+            // accessible. That holds for every rollup policy: under "full" the
+            // parent's value is everybody's, not that of the set.
+            return !isRestricted(evaluator, tupleList);
+        }
+
+        /** Whether the evaluator's role restricts a hierarchy of the list. */
+        private static boolean isRestricted(
+            Evaluator evaluator,
+            TupleList tupleList)
+        {
             if (tupleList.size() > 0) {
+                final Role role = evaluator.getSchemaReader().getRole();
                 for (Member member : tupleList.get(0)) {
-                    final RollupPolicy policy =
-                        evaluator.getSchemaReader().getRole()
-                            .getAccessDetails(member.getHierarchy())
-                            .getRollupPolicy();
-                    if (policy == RollupPolicy.PARTIAL) {
-                        return false;
+                    if (role.getAccess(member.getHierarchy())
+                        == Access.CUSTOM)
+                    {
+                        return true;
                     }
                 }
             }
-            return true;
+            return false;
+        }
+
+        /**
+         * An All member the role sees in part is still no move of the cell: a
+         * subselect on its hierarchy holds for the members it became, as it
+         * does for All without a role.
+         */
+        private static void markRoleTotals(
+            Evaluator evaluator,
+            TupleList tupleList)
+        {
+            if (!(evaluator instanceof RolapEvaluator)) {
+                return;
+            }
+            for (int i = 0; i < tupleList.getArity(); i++) {
+                boolean all = true;
+                for (List<Member> tuple : tupleList) {
+                    if (!tuple.get(i).isAll()) {
+                        all = false;
+                        break;
+                    }
+                }
+                if (all) {
+                    ((RolapEvaluator) evaluator).markRoleRollup(
+                        tupleList.get(0).get(i).getHierarchy());
+                }
+            }
+        }
+
+        /**
+         * The list with every member that stands for more than the role sees
+         * replaced by the members it does see. A distinct count is not
+         * evaluated member by member: the members' keys become one SQL
+         * condition, and the key of [All Departments] is no condition at all.
+         * Under rollupPolicy "partial" a sum over that member adds up what the
+         * role sees; the distinct count was everybody's until engine .132.
+         * Under "hidden" such a member has no value, and is left out.
+         */
+        private static TupleList visibleToRole(
+            Evaluator evaluator,
+            TupleList tupleList)
+        {
+            if (!isRestricted(evaluator, tupleList)) {
+                return tupleList;
+            }
+            final Role role = evaluator.getSchemaReader().getRole();
+            final int arity = tupleList.getArity();
+            final Role.HierarchyAccess[] details =
+                new Role.HierarchyAccess[arity];
+            final List<Member> first = tupleList.get(0);
+            for (int i = 0; i < arity; i++) {
+                final Hierarchy hierarchy = first.get(i).getHierarchy();
+                if (role.getAccess(hierarchy) == Access.CUSTOM) {
+                    final Role.HierarchyAccess access =
+                        role.getAccessDetails(hierarchy);
+                    if (access.getRollupPolicy() != RollupPolicy.FULL) {
+                        details[i] = access;
+                    }
+                }
+            }
+            final Map<Member, List<Member>> visible =
+                new HashMap<Member, List<Member>>();
+            final TupleList result =
+                TupleCollections.createList(arity, tupleList.size());
+            boolean changed = false;
+            for (List<Member> tuple : tupleList) {
+                List<List<Member>> expanded =
+                    Collections.singletonList(tuple);
+                for (int i = 0; i < arity; i++) {
+                    if (details[i] == null) {
+                        continue;
+                    }
+                    final Member member = tuple.get(i);
+                    List<Member> members = visible.get(member);
+                    if (members == null) {
+                        members =
+                            RolapHierarchy.visibleMembers(
+                                evaluator, details[i], member);
+                        visible.put(member, members);
+                    }
+                    if (members.size() == 1 && members.get(0) == member) {
+                        continue;
+                    }
+                    changed = true;
+                    final List<List<Member>> next =
+                        new ArrayList<List<Member>>();
+                    for (List<Member> t : expanded) {
+                        for (Member m : members) {
+                            final List<Member> copy = new ArrayList<Member>(t);
+                            copy.set(i, m);
+                            next.add(copy);
+                        }
+                    }
+                    expanded = next;
+                }
+                for (List<Member> t : expanded) {
+                    result.add(t);
+                }
+            }
+            return changed ? result : tupleList;
         }
 
         public static TupleList optimizeTupleList(
