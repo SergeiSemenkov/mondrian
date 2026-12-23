@@ -1118,7 +1118,7 @@ public class XmlaHandler {
     }
 
     private void resetSharedSession(XmlaRequest request, String catalogName) {
-        checkServerPermission(request, ServerPermissions.Capability.DATABASE_MANAGE);
+        checkServerPermission(request, ServerPermissions.Capability.CACHE_RESET);
         if (connectionFactory instanceof mondrian.olap.MondrianServer) {
             final mondrian.server.Repository repository =
                 ((mondrian.olap.MondrianServer) connectionFactory).getRepository();
@@ -1445,7 +1445,7 @@ public class XmlaHandler {
                         // Everybody's cache: the whole of it is reset, by who may do that.
                         checkServerPermission(
                             request,
-                            ServerPermissions.Capability.DATABASE_MANAGE);
+                            ServerPermissions.Capability.CACHE_RESET);
                         rolapConnection.getSchema().lookupCube(refresh.getCubeName(), true);
                         mondrian.rolap.RolapSchemaPool.instance().resetShared(
                             rolapConnection.getConnectInfo());

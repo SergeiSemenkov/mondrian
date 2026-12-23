@@ -58,7 +58,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@code -Dmondrian.security.*} system properties, which
  * {@link mondrian.olap.MondrianPropertiesBase#populate} copies in), one
  * property per grant listing the roles that hold it --
- * {@code mondrian.security.<schema|database|logs|license|impersonate>.<value>}
+ * {@code mondrian.security.<schema|database|logs|license|impersonate|dashboard|cache>.<value>}
  * -- plus {@code mondrian.security.defaultRole}. A role is a user name or a
  * group name of the caller; there is no separate membership list.</li>
  * </ul>
@@ -112,7 +112,16 @@ public class ServerPermissions {
          * (an unknown key denies every grant). Like {@link #IMPERSONATE} it is
          * never held unless listed: see {@link #mayManageDashboards}.
          */
-        DASHBOARD_MANAGE("dashboard", false, "manage");
+        DASHBOARD_MANAGE("dashboard", false, "manage"),
+        /**
+         * Resetting the common session of a catalog declared
+         * {@code sharedSession="true"} (engine .134), and nothing else: for
+         * the account of the job that loads the data. Whoever holds
+         * {@link #DATABASE_MANAGE} holds it too, and with no line of its own
+         * {@code database.manage} alone decides: see
+         * {@link #decideCacheReset}.
+         */
+        CACHE_RESET("cache", false, "reset");
 
         private final String attribute;
         private final boolean catalogScoped;
@@ -767,6 +776,34 @@ public class ServerPermissions {
         Capability capability)
     {
         final ServerGrants grants = serverGrants();
+        return capability == Capability.CACHE_RESET
+            ? decideCacheReset(grants, identity)
+            : decide(grants, identity, capability);
+    }
+
+    /**
+     * {@link Capability#CACHE_RESET}: granted by its own line or by
+     * {@code database.manage}. Without a line of its own it is not open, as
+     * another right would be, but what {@code database.manage} says: a
+     * security file from before the right existed must not open the reset to
+     * everybody.
+     */
+    private static Decision decideCacheReset(
+        ServerGrants grants, Identity identity)
+    {
+        final Decision manage =
+            decide(grants, identity, Capability.DATABASE_MANAGE);
+        final Decision own = decide(grants, identity, Capability.CACHE_RESET);
+        return manage == Decision.GRANTED || own == Decision.UNCONFIGURED
+            ? manage
+            : own;
+    }
+
+    private static Decision decide(
+        ServerGrants grants,
+        Identity identity,
+        Capability capability)
+    {
         if (grants.invalid) {
             return Decision.DENIED;
         }
@@ -1241,18 +1278,36 @@ public class ServerPermissions {
                 .append(DEFAULT_ROLE_PROPERTY)
                 .append(" in ")
                 .append(capability.getPropertyName())
-                .append(" in mondrian.properties.");
+                .append(" in ").append(grantSource()).append('.');
         } else {
             buf.append("This is a server-wide capability: list the user, one")
                 .append(" of their groups, or the role named in ")
                 .append(DEFAULT_ROLE_PROPERTY)
                 .append(", in ")
-                .append(capability.getPropertyName())
-                .append(" in mondrian.properties. It cannot be granted in a")
+                .append(capability.getPropertyName());
+            if (capability == Capability.CACHE_RESET) {
+                buf.append(" or ")
+                    .append(Capability.DATABASE_MANAGE.getPropertyName());
+            }
+            buf.append(" in ").append(grantSource())
+                .append(". It cannot be granted in a")
                 .append(" schema file, which is itself editable through the")
                 .append(" server.");
         }
         return buf.toString();
+    }
+
+    /**
+     * Where an administrator writes a grant on this server: the security file,
+     * by its name (its folder is a path inside the container), or
+     * mondrian.properties when there is none.
+     */
+    private static String grantSource() {
+        final String file = securityFile();
+        return file == null
+            ? "mondrian.properties"
+            : "the server's security file ("
+                + new java.io.File(file).getName() + ")";
     }
 }
 
