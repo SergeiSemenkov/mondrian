@@ -608,6 +608,16 @@ public abstract class DefaultXmlaServlet extends XmlaServlet {
                 break;
             }
 
+            final boolean compress =
+                responseMimeType != Enumeration.ResponseMimeType.JSON
+                && TransportCaps.COMPRESSED.equals(
+                    response.getHeader(TransportCaps.HEADER));
+            if (compress) {
+                // Not text any more: without this the container adds a charset.
+                response.setCharacterEncoding(null);
+                response.setContentType(TransportCaps.XPRESS_CONTENT_TYPE);
+            }
+
              // The setCharacterEncoding, setContentType, or setLocale method
              // must be called BEFORE getWriter or getOutputStream and before
              // committing the response for the character encoding to be used.
@@ -681,6 +691,19 @@ public abstract class DefaultXmlaServlet extends XmlaServlet {
             if (LOGGER.isDebugEnabled()) {
                 StringBuilder buf = new StringBuilder();
                 buf.append("XML/A response content").append(nl);
+            }
+            if (compress) {
+                final ByteArrayOutputStream message =
+                    new ByteArrayOutputStream();
+                for (Object byteChunk : byteChunks) {
+                    if (byteChunk != null) {
+                        message.write((byte[]) byteChunk);
+                    }
+                }
+                final byte[] compressed =
+                    Xpress.compress(message.toByteArray());
+                response.setContentLength(compressed.length);
+                byteChunks = new Object[] {compressed};
             }
             try {
                 int bufferSize = 4096;

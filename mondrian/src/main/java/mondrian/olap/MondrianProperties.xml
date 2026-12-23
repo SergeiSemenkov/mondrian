@@ -1643,6 +1643,22 @@ log4j.configuration=file:log4j.properties</code></blockquote>
         <Default>3600</Default>
     </PropertyDefinition>
     <PropertyDefinition>
+        <Name>XmlaCompressResponses</Name>
+        <Path>mondrian.xmla.CompressResponses</Path>
+        <Description>
+            <p>
+                Whether XML/A answers are compressed (XPRESS, content type
+                application/xml+xpress) for a client that offers it with the
+                header X-Transport-Caps-Negotiation-Flags, as Power BI and
+                other Microsoft clients do. It shortens the transfer of large
+                answers over a slow or distant connection. Other clients get
+                text, as always. Default value is false.
+            </p>
+        </Description>
+        <Type>boolean</Type>
+        <Default>false</Default>
+    </PropertyDefinition>
+    <PropertyDefinition>
         <Name>EnableSessionCaching</Name>
         <Path>mondrian.server.EnableSessionCaching</Path>
         <Description>

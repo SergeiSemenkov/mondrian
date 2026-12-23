@@ -591,6 +591,9 @@ public class Format {
      */
     static class JavaFormat extends BasicFormat
     {
+        // Prototypes, never used directly: a Format is cached and shared by
+        // every query, and the java.text formats are not thread-safe. Used in
+        // parallel they returned another query's number, or none.
         private final NumberFormat numberFormat;
         private final java.text.DateFormat dateFormat;
 
@@ -604,23 +607,27 @@ public class Format {
                     locale);
         }
 
+        private NumberFormat numberFormat() {
+            return (NumberFormat) numberFormat.clone();
+        }
+
         // No need to override format(Object,PrintWriter) or
         // format(Date,PrintWriter).
 
         void format(double d, StringBuilder buf) {
             // NOTE (jhyde, 2006/12/1): We'd use
             // NumberFormat(double,StringBuilder,FieldPosition) if it existed.
-            buf.append(numberFormat.format(d));
+            buf.append(numberFormat().format(d));
         }
 
         void format(BigDecimal d, StringBuilder buf) {
-            buf.append(numberFormat.format(d));
+            buf.append(numberFormat().format(d));
         }
 
         void format(long n, StringBuilder buf) {
             // NOTE (jhyde, 2006/12/1): We'd use
             // NumberFormat(long,StringBuilder,FieldPosition) if it existed.
-            buf.append(numberFormat.format(n));
+            buf.append(numberFormat().format(n));
         }
 
         void format(String s, StringBuilder buf) {
@@ -630,7 +637,9 @@ public class Format {
         void format(Calendar calendar, StringBuilder buf) {
             // NOTE (jhyde, 2006/12/1): We'd use
             // NumberFormat(Date,StringBuilder,FieldPosition) if it existed.
-            buf.append(dateFormat.format(calendar.getTime()));
+            buf.append(
+                ((java.text.DateFormat) dateFormat.clone())
+                    .format(calendar.getTime()));
         }
     }
 

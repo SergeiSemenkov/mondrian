@@ -216,6 +216,17 @@ public abstract class XmlaServlet
 
             response.setContentType(mimeType.getMimeType());
 
+            if (mondrian.olap.MondrianProperties.instance()
+                .XmlaCompressResponses.get())
+            {
+                // marshallSoapMessage does what this header says.
+                final String caps = TransportCaps.answer(
+                    request.getHeader(TransportCaps.HEADER));
+                if (caps != null) {
+                    response.setHeader(TransportCaps.HEADER, caps);
+                }
+            }
+
             try {
                 if (LOGGER.isDebugEnabled()) {
                     LOGGER.debug("Invoking validate http header callbacks");
