@@ -455,10 +455,39 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
                             membersOccurencesInTuple[i].keySet());
                 }
             }
-            if (optimized) {
+            if (optimized && isCrossProduct(tuples, membersOccurencesInTuple)) {
                 return crossProd(sets);
             }
             return tuples;
+        }
+
+        /**
+         * Whether the tuples are every combination of their members. Only
+         * then may each column be replaced by itself: {(F, S), (M, M)} has all
+         * genders and all marital statuses, each once, and was turned into
+         * (All, All) -- the grand total, silently -- until engine .131.
+         */
+        private static boolean isCrossProduct(
+            TupleList tuples,
+            Map<Member, Integer>[] membersOccurencesInTuple)
+        {
+            if (tuples.getArity() == 1) {
+                return true;
+            }
+            long combinations = 1;
+            for (Map<Member, Integer> members : membersOccurencesInTuple) {
+                combinations *= members.size();
+                if (combinations > tuples.size()) {
+                    return false;
+                }
+            }
+            // As many tuples as combinations, or more: all of them are there
+            // unless some tuple is there twice.
+            final Set<List<Member>> distinct = new HashSet<List<Member>>();
+            for (List<Member> tuple : tuples) {
+                distinct.add(new ArrayList<Member>(tuple));
+            }
+            return distinct.size() == combinations;
         }
 
         /**

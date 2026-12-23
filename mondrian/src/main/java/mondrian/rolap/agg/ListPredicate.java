@@ -31,7 +31,7 @@ public abstract class ListPredicate implements StarPredicate {
      * child.  Each entry in the map is a list of predicates matching that
      * hash code.
      */
-    private HashMap<Integer, List<StarPredicate>> childrenHashMap;
+    private Map<Integer, List<StarPredicate>> childrenHashMap;
 
     /**
      * Pre-computed hash code for this list column predicate
@@ -100,63 +100,56 @@ public abstract class ListPredicate implements StarPredicate {
         return hashValue;
     }
 
+    /**
+     * Whether the two lists hold the same predicates, in any order. Checked both ways: with the
+     * sizes and one direction only, {F, F} passed for {F, M}, and a distinct count over a set
+     * with a repeated member was answered from the other set's aggregation, or never found its
+     * own ("Query required more than ... iterations"), until engine .131.
+     */
     public boolean equalConstraint(StarPredicate that) {
-        boolean isEqual =
-            that instanceof ListPredicate
-            && getConstrainedColumnBitKey().equals(
-                that.getConstrainedColumnBitKey());
+        if (!(that instanceof ListPredicate)
+            || !getConstrainedColumnBitKey().equals(
+                that.getConstrainedColumnBitKey()))
+        {
+            return false;
+        }
+        final ListPredicate thatPred = (ListPredicate) that;
+        if (getChildren().size() != thatPred.getChildren().size()
+            || !getOp().equals(thatPred.getOp()))
+        {
+            return false;
+        }
+        return containsAll(thatPred) && thatPred.containsAll(this);
+    }
 
-        if (isEqual) {
-            ListPredicate thatPred = (ListPredicate) that;
-            if (getOp() != thatPred.getOp()
-                || getChildren().size() != thatPred.getChildren().size())
-            {
-                isEqual = false;
+    /** Whether each of that list's predicates has an equal one in this list. */
+    private boolean containsAll(ListPredicate that) {
+        // Create a hash map of the children predicates, if not already done
+        Map<Integer, List<StarPredicate>> map = childrenHashMap;
+        if (map == null) {
+            map = new HashMap<Integer, List<StarPredicate>>();
+            for (StarPredicate child : getChildren()) {
+                map.computeIfAbsent(
+                    child.hashCode(), k -> new ArrayList<StarPredicate>()).add(child);
             }
-
-            if (isEqual) {
-                // Create a hash map of the children predicates, if not
-                // already done
-                if (childrenHashMap == null) {
-                    childrenHashMap =
-                        new HashMap<Integer, List<StarPredicate>>();
-                    for (StarPredicate thisChild : getChildren()) {
-                        Integer key = new Integer(thisChild.hashCode());
-                        List<StarPredicate> predList = childrenHashMap.get(key);
-                        if (predList == null) {
-                            predList = new ArrayList<StarPredicate>();
-                        }
-                        predList.add(thisChild);
-                        childrenHashMap.put(key, predList);
-                    }
+            childrenHashMap = map;
+        }
+        for (StarPredicate thatChild : that.getChildren()) {
+            boolean foundMatch = false;
+            for (StarPredicate child
+                : map.getOrDefault(
+                    thatChild.hashCode(), Collections.<StarPredicate>emptyList()))
+            {
+                if (thatChild.equalConstraint(child)) {
+                    foundMatch = true;
+                    break;
                 }
-
-                // Loop through thatPred's children predicates.  There needs
-                // to be a matching entry in the hash map for each child
-                // predicate.
-                for (StarPredicate thatChild : thatPred.getChildren()) {
-                    List<StarPredicate> predList =
-                        childrenHashMap.get(thatChild.hashCode());
-                    if (predList == null) {
-                        isEqual = false;
-                        break;
-                    }
-                    boolean foundMatch = false;
-                    for (StarPredicate pred : predList) {
-                        if (thatChild.equalConstraint(pred)) {
-                            foundMatch = true;
-                            break;
-                        }
-                    }
-                    if (!foundMatch) {
-                        isEqual = false;
-                        break;
-                    }
-                }
+            }
+            if (!foundMatch) {
+                return false;
             }
         }
-
-        return isEqual;
+        return true;
     }
 
     public StarPredicate minus(StarPredicate predicate) {

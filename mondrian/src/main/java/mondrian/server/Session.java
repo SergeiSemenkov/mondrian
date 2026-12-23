@@ -264,6 +264,16 @@ public class Session
         }
 
         sessions.remove(sessionId);
+        // After the removal: from here on the registry makes no new entry for the session.
+        for(MondrianServerImpl server: mondrian.server.MondrianServerImpl.getServers()) {
+            try {
+                server.getAggregationManager().getCacheMgr(null)
+                        .getIndexRegistry().closeSession(sessionId);
+            } catch (Throwable t) {
+                // A server already shut down refuses, and has nothing left to let go of.
+                LOGGER.debug("Segment indexes of session \"" + sessionId + "\" not released", t);
+            }
+        }
         mondrian.metrics.SessionMetrics.setSessionCount(sessions.size());
     }
 

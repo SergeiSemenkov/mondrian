@@ -495,9 +495,9 @@ public class CompoundSlicerTest extends FoodMartTestCase {
                   + "{[Gender].[All Gender]}\n"
                   + "{[Gender].[F]}\n"
                   + "{[Gender].[M]}\n"
-                  + "Row #0: 241,134, 241,134, 241,134\n"
-                  + "Row #1: 119,218, 119,218, 119,218\n"
-                  + "Row #2: 121,916, 121,916, 121,916\n"
+                  + "Row #0: 216,537, 216,537, 216,537\n"
+                  + "Row #1: 107,016, 107,016, 107,016\n"
+                  + "Row #2: 109,521, 109,521, 109,521\n"
                 : "Axis #0:\n"
                   + "{[Product].[Drink]}\n"
                   + "{[Product].[Food]}\n"
@@ -508,9 +508,9 @@ public class CompoundSlicerTest extends FoodMartTestCase {
                   + "{[Gender].[All Gender]}\n"
                   + "{[Gender].[F]}\n"
                   + "{[Gender].[M]}\n"
-                  + "Row #0: 241,134\n"
-                  + "Row #1: 119,218\n"
-                  + "Row #2: 121,916\n");
+                  + "Row #0: 216,537\n"
+                  + "Row #1: 107,016\n"
+                  + "Row #2: 109,521\n");
 
         // sum list that contains a null member -
         // null member is ignored;

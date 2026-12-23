@@ -477,7 +477,11 @@ public class RolapResult extends ResultBase {
         // total) purchases exceeded 100.
         internalSlicerEvaluator = this.evaluator;
         if ( tupleList.size() > 1 ) {
-          tupleList = removeUnaryMembersFromTupleList( tupleList, evaluator );
+          tupleList = withoutRepeatedTuples( removeUnaryMembersFromTupleList( tupleList, evaluator ) );
+        }
+        // Still compound? One tuple repeated -- WHERE {[Gender].[F], [Gender].[F]} -- is not: its
+        // members are in the evaluator's context now, as for a slicer of that tuple alone.
+        if ( tupleList.size() > 1 ) {
           tupleList = AggregateFunDef.AggregateCalc.optimizeTupleList( evaluator, tupleList, false );
           evaluator.setSlicerTuples( tupleList );
 
@@ -775,6 +779,23 @@ public class RolapResult extends ResultBase {
    *          The slicer evaluator.
    * @return a new list of tuples reduced in size.
    */
+  /**
+   * The slicer's tuples, each once, in the order they first come. A tuple written twice --
+   * WHERE {[Gender].[F], [Gender].[F], [Gender].[M]} -- was added twice to every sum, silently,
+   * until engine .131 (SSAS ignores the repetition; distinct counts were right). The slicer axis
+   * the result shows keeps the set as it was written.
+   */
+  private static TupleList withoutRepeatedTuples( TupleList tupleList ) {
+    final Set<List<Member>> seen = new HashSet<List<Member>>();
+    final TupleList distinct = TupleCollections.createList( tupleList.getArity(), tupleList.size() );
+    for ( List<Member> tuple : tupleList ) {
+      if ( seen.add( new ArrayList<Member>( tuple ) ) ) {
+        distinct.add( tuple );
+      }
+    }
+    return distinct.size() == tupleList.size() ? tupleList : distinct;
+  }
+
   private TupleList removeUnaryMembersFromTupleList( TupleList tupleList, RolapEvaluator evaluator ) {
     // we can remove any unary coordinates from the compound slicer, and
     // account for them in the slicer evaluator.
@@ -803,6 +824,12 @@ public class RolapResult extends ResultBase {
         evaluator.setContext( first.get( i ) );
         toRemove++;
       }
+    }
+
+    if ( toRemove == unary.length ) {
+      // Every tuple is the same one. Nothing is left to aggregate over, and a tuple list cannot
+      // have arity 0 (it failed with "/ by zero" until engine .131).
+      return TupleCollections.emptyList( tupleList.getArity() );
     }
 
     // remove the unnecessary members from the compound slicer

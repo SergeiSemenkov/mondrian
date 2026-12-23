@@ -1634,29 +1634,62 @@ public class SegmentCacheManager {
         new HashMap<>() );
 
     /**
+     * The schemas with an entry in {@link #indexes}, by the XML/A session they belong to (engine
+     * .131). Guarded by {@link #indexes}.
+     */
+    private final Map<String, Map<SchemaKey, RolapSchema>> sessionSchemas = new HashMap<>();
+
+    /**
      * Returns the {@link SegmentCacheIndex} for a given {@link RolapStar}.
      */
     public SegmentCacheIndex getIndex( RolapStar star ) {
-      LOGGER.trace(
-        "SegmentCacheManager.SegmentCacheIndexRegistry.getIndex:"
-          + System.identityHashCode( star ) );
-
-      if ( !indexes.containsKey( star.getSchema().getKey() ) ) {
-        final SegmentCacheIndexImpl index =
-          new SegmentCacheIndexImpl( thread );
-        LOGGER.trace(
-          "SegmentCacheManager.SegmentCacheIndexRegistry.getIndex:"
-            + "Creating New Index "
-            + System.identityHashCode( index ) );
-        indexes.put( star.getSchema().getKey(), index );
+      final RolapSchema schema = star.getSchema();
+      synchronized ( indexes ) {
+        final SegmentCacheIndex closed = schema.getClosedSessionIndex();
+        if ( closed != null ) {
+          return closed;
+        }
+        final SchemaKey key = schema.getKey();
+        SegmentCacheIndex index = indexes.get( key );
+        if ( index == null ) {
+          index = new SegmentCacheIndexImpl( thread );
+          LOGGER.trace(
+            "SegmentCacheManager.SegmentCacheIndexRegistry.getIndex: Creating New Index "
+              + System.identityHashCode( index ) );
+          final String sessionId = schema.getSessionId();
+          if ( sessionId != null
+            && mondrian.server.Session.getWithoutCheck( sessionId ) == null ) {
+            // Nothing would ever remove an entry made after the session's end.
+            schema.setClosedSessionIndex( index );
+            return index;
+          }
+          indexes.put( key, index );
+          if ( sessionId != null ) {
+            sessionSchemas.computeIfAbsent( sessionId, k -> new HashMap<>() ).put( key, schema );
+          }
+        }
+        return index;
       }
-      final SegmentCacheIndex index =
-        indexes.get( star.getSchema().getKey() );
-      LOGGER.trace(
-        "SegmentCacheManager.SegmentCacheIndexRegistry.getIndex:"
-          + "Returning Index "
-          + System.identityHashCode( index ) );
-      return index;
+    }
+
+    /**
+     * Lets go of the indexes of a session's schemas (engine .131). An index refers to its schema,
+     * and each session has its own copy of the schema, so without this the shared registry kept
+     * the schema of every closed session that had run a query until the server stopped.
+     *
+     * <p>The index moves to the schema object: a query still running finds it there, and both are
+     * collected together. Call it once the session is no longer registered, so that
+     * {@link #getIndex} makes no new entry afterwards.
+     */
+    public void closeSession( String sessionId ) {
+      synchronized ( indexes ) {
+        final Map<SchemaKey, RolapSchema> schemas = sessionSchemas.remove( sessionId );
+        if ( schemas != null ) {
+          for ( Map.Entry<SchemaKey, RolapSchema> entry : schemas.entrySet() ) {
+            entry.getValue().setClosedSessionIndex( indexes.remove( entry.getKey() ) );
+          }
+        }
+      }
     }
 
     /**
@@ -1676,7 +1709,16 @@ public class SegmentCacheManager {
     }
 
     public void cancelExecutionSegments( Execution exec ) {
-      for ( SegmentCacheIndex index : indexes.values() ) {
+      final List<SegmentCacheIndex> list;
+      synchronized ( indexes ) {
+        list = new ArrayList<>( indexes.values() );
+        final SegmentCacheIndex closed =
+          exec.getMondrianStatement().getMondrianConnection().getSchema().getClosedSessionIndex();
+        if ( closed != null ) {
+          list.add( closed );
+        }
+      }
+      for ( SegmentCacheIndex index : list ) {
         index.cancel( exec );
       }
     }

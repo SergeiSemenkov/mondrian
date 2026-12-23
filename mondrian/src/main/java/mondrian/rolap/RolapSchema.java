@@ -515,6 +515,26 @@ public class RolapSchema implements Schema {
     }
 
     /**
+     * The segment index of a schema whose XML/A session has ended, or null (engine .131; see
+     * SegmentCacheManager.SegmentCacheIndexRegistry.closeSession).
+     */
+    private volatile mondrian.rolap.cache.SegmentCacheIndex closedSessionIndex;
+
+    public mondrian.rolap.cache.SegmentCacheIndex getClosedSessionIndex() {
+        return closedSessionIndex;
+    }
+
+    public void setClosedSessionIndex(mondrian.rolap.cache.SegmentCacheIndex index) {
+        this.closedSessionIndex = index;
+    }
+
+    /** The XML/A session this copy of the schema belongs to, or null. */
+    public String getSessionId() {
+        final RolapConnection connection = internalConnection;
+        return connection == null ? null : connection.getConnectInfo().get("sessionId");
+    }
+
+    /**
      * Returns this schema instance unique key.
      * @return a {@link SchemaKey}.
      */
