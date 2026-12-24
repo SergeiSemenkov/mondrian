@@ -16,7 +16,6 @@ import mondrian.rolap.*;
 import mondrian.rolap.RolapStar.Column;
 import mondrian.rolap.RolapStar.Measure;
 import mondrian.rolap.sql.SqlQuery;
-import mondrian.spi.Dialect;
 import mondrian.util.Pair;
 
 import java.util.*;
@@ -34,9 +33,6 @@ class DrillThroughQuerySpec extends AbstractQuerySpec {
     private final List<String> columnNames;
     private final int maxColumnNameLength;
     private final List<OlapElement> fields;
-
-    /** The columns {@link #sortLimited} sorts by, in order. */
-    private final List<String> sortAliases = new ArrayList<String>();
 
     public DrillThroughQuerySpec(
         DrillThroughCellRequest request,
@@ -192,48 +188,12 @@ class DrillThroughQuerySpec extends AbstractQuerySpec {
 
     public Pair<String, List<SqlStatement.Type>> generateSqlQuery() {
         SqlQuery sqlQuery = newSqlQuery();
-        sortAliases.clear();
         nonDistinctGenerateSql(sqlQuery);
         appendInapplicableFields(sqlQuery);
         if(this.request.getMaxRowCount() > 0) {
             sqlQuery.addRowLimit(this.request.getMaxRowCount());
         }
-        final Pair<String, List<SqlStatement.Type>> sqlAndTypes =
-            sqlQuery.toSqlAndTypes();
-        if (countOnly || !isLimitedInSql()) {
-            return sqlAndTypes;
-        }
-        return Pair.of(
-            sortLimited(sqlAndTypes.left, sqlQuery.getDialect()),
-            sqlAndTypes.right);
-    }
-
-    /** Whether the statement itself stops at MAXROWS rows (a LIMIT clause). */
-    private boolean isLimitedInSql() {
-        return request.getMaxRowCount() > 0
-            && getStar().getSqlQueryDialect()
-                .requiresDrillthroughMaxRowsInLimit();
-    }
-
-    /**
-     * Sorts the rows the limited query found. The sort was in the query itself,
-     * before its LIMIT: the database read and sorted every row of the cell, by
-     * every column, to give the first 1000 (emondrian-community issue 4;
-     * engine .138). Rows that all fit within MAXROWS come as before; of more
-     * rows, which ones come is the database's choice.
-     */
-    private String sortLimited(String sql, Dialect dialect) {
-        final StringBuilder buf = new StringBuilder("select * from (");
-        buf.append(sql).append(") as ")
-            .append(dialect.quoteIdentifier("drillthrough"));
-        String separator = " order by ";
-        for (String alias : sortAliases) {
-            buf.append(separator).append(
-                dialect.generateOrderItem(
-                    dialect.quoteIdentifier(alias), false, true, true));
-            separator = ", ";
-        }
-        return buf.toString();
+        return sqlQuery.toSqlAndTypes();
     }
 
     @Override
@@ -289,14 +249,6 @@ class DrillThroughQuerySpec extends AbstractQuerySpec {
 
     protected boolean isOrdered() {
         return true;
-    }
-
-    protected void addOrderBy(SqlQuery sqlQuery, String expr, String alias) {
-        if (isLimitedInSql()) {
-            sortAliases.add(alias);
-        } else {
-            super.addOrderBy(sqlQuery, expr, alias);
-        }
     }
 
     protected List<StarPredicate> getPredicateList() {
