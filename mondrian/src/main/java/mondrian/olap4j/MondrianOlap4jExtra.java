@@ -180,7 +180,20 @@ class MondrianOlap4jExtra implements XmlaHandler.XmlaExtra {
     public int getHierarchyStructure(Hierarchy hierarchy) {
         final MondrianOlap4jHierarchy olap4jHierarchy =
             (MondrianOlap4jHierarchy) hierarchy;
-        return ((HierarchyBase) olap4jHierarchy.hierarchy).isRagged() ? 1 : 0;
+        if (((HierarchyBase) olap4jHierarchy.hierarchy).isRagged()) {
+            return 1; // MD_STRUCTURE_RAGGEDBALANCED
+        }
+        // MD_STRUCTURE_UNBALANCED for a parent-child hierarchy, engine .138
+        return isHierarchyParentChild(hierarchy) ? 2 : 0;
+    }
+
+    public boolean hasDepthLevels(Hierarchy hierarchy) {
+        final MondrianOlap4jHierarchy olap4jHierarchy =
+            (MondrianOlap4jHierarchy) hierarchy;
+        return mondrian.olap.fun.ParentChildDepthLevels.isReported(
+            olap4jHierarchy.olap4jSchema.olap4jCatalog.olap4jDatabaseMetaData
+                .olap4jConnection.getMondrianConnection2(),
+            olap4jHierarchy.hierarchy);
     }
 
     public boolean isHierarchyParentChild(Hierarchy hierarchy) {

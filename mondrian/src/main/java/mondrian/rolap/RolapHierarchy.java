@@ -1167,6 +1167,34 @@ public class RolapHierarchy extends HierarchyBase {
         }
     }
 
+    /** Members of the parent-child level, whatever the role; -1 before the first count. */
+    private volatile int parentChildMemberCount = -1;
+
+    /**
+     * How many members this hierarchy's parent-child level has, whatever the
+     * caller's role; counted once. Engine .138, for ParentChildDepthLevels.
+     */
+    public int getParentChildMemberCount(
+        final RolapConnection connection, final RolapLevel level)
+    {
+        int count = parentChildMemberCount;
+        if (count < 0) {
+            count = mondrian.server.Locus.execute(
+                connection,
+                "RolapHierarchy.getParentChildMemberCount",
+                new mondrian.server.Locus.Action<Integer>() {
+                    public Integer execute() {
+                        return new RolapSchemaReader(
+                            Util.createRootRole(getRolapSchema()),
+                            getRolapSchema())
+                            .getLevelCardinality(level, false, true);
+                    }
+                });
+            parentChildMemberCount = count;
+        }
+        return count;
+    }
+
     /**
      * A hierarchy is ragged if it contains one or more levels with hidden
      * members.

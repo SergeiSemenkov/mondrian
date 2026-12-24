@@ -11,6 +11,7 @@ package mondrian.olap.fun;
 import mondrian.mdx.*;
 import mondrian.olap.*;
 import mondrian.olap.type.Type;
+import mondrian.rolap.RolapSchema;
 
 import java.util.*;
 
@@ -46,20 +47,6 @@ public class MemberExtractingVisitor extends MdxVisitorImpl {
      * starts, so such a result is not remembered.
      */
     private final boolean[] uncacheable;
-
-    /**
-     * The members a calculated member's expression names, by that expression
-     * (by identity: an expression has no equals of its own, so the same name
-     * in another query, with another formula, is another key), for walks with
-     * no call to stop at and no mapping to the All member. The native crossjoin
-     * and context checks walked every calculated measure of the query, every
-     * nested measure again each time it was named, for every crossjoin of
-     * every cell: half the samples of a 19 s Power BI table query (Wechsler
-     * BI01 Kundendashboard, 2026-12-17). Weak keys: a query's formulas go
-     * with it.
-     */
-    private static final Map<Exp, Set<Member>> NESTED =
-        Collections.synchronizedMap(new WeakHashMap<Exp, Set<Member>>());
 
     /**
      * This list of functions are "blacklisted" because
@@ -150,12 +137,24 @@ public class MemberExtractingVisitor extends MdxVisitorImpl {
         return null;
     }
 
+    /**
+     * Adds the members a calculated member's expression names, remembered with
+     * the schema by that expression ({@link RolapSchema#getFormulaMembers}),
+     * for walks with no call to stop at and no mapping to the All member. The
+     * native crossjoin and context checks walked every calculated measure of
+     * the query, every nested measure again each time it was named, for every
+     * crossjoin of every cell: half the samples of a 19 s Power BI table query
+     * (Wechsler BI01 Kundendashboard, 2026-12-17).
+     */
     private void addNestedMembers(Member member) {
         final Exp exp = member.getExpression();
         if (exp == null) {
             return;
         }
-        final Set<Member> known = NESTED.get(exp);
+        final Map<Exp, Set<Member>> remembered =
+            ((RolapSchema) member.getDimension().getSchema())
+                .getFormulaMembers();
+        final Set<Member> known = remembered.get(exp);
         if (known != null) {
             memberSet.addAll(known);
             return;
@@ -173,7 +172,7 @@ public class MemberExtractingVisitor extends MdxVisitorImpl {
         if (ownUncacheable[0]) {
             uncacheable[0] = true;
         } else {
-            NESTED.put(exp, Collections.unmodifiableSet(named));
+            remembered.put(exp, Collections.unmodifiableSet(named));
         }
         memberSet.addAll(named);
     }

@@ -537,6 +537,27 @@ public class RolapSchema implements Schema {
         }
     }
 
+    /**
+     * What a calculated member's formula reaches, by its expression (by identity: an expression
+     * has no equals of its own): the stored measures (SqlContextConstraint, .118) and the members
+     * it names (MemberExtractingVisitor, .117). Weak keys: a query's formulas go with the query.
+     * Kept here and not in static maps (engine .138): the values lead to this schema and so to its
+     * own formulas, and a static map with such values never lets go of either.
+     */
+    private final Map<Exp, List<RolapStoredMeasure>> formulaStoredMeasures =
+        Collections.synchronizedMap(new WeakHashMap<Exp, List<RolapStoredMeasure>>());
+
+    private final Map<Exp, Set<Member>> formulaMembers =
+        Collections.synchronizedMap(new WeakHashMap<Exp, Set<Member>>());
+
+    Map<Exp, List<RolapStoredMeasure>> getFormulaStoredMeasures() {
+        return formulaStoredMeasures;
+    }
+
+    public Map<Exp, Set<Member>> getFormulaMembers() {
+        return formulaMembers;
+    }
+
     private volatile boolean retired;
 
     /** Marks this copy as replaced (engine .133; see RolapSchemaPool.resetShared). */

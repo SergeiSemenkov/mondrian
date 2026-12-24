@@ -147,7 +147,7 @@ class DrilldownLevelFunDef extends FunDefBase {
         }
     }
 
-    HashMap<Member,List<Member>> getCalcMembersByParent(Hierarchy hierarchy, Evaluator evaluator, boolean includeCalcMembers) {
+    static HashMap<Member,List<Member>> getCalcMembersByParent(Hierarchy hierarchy, Evaluator evaluator, boolean includeCalcMembers) {
         List<Member> calculatedMembers;
         if(includeCalcMembers) {
             final SchemaReader schemaReader =
@@ -171,7 +171,18 @@ class DrilldownLevelFunDef extends FunDefBase {
         return calcMembersByParent;
     }
 
-    List<Member> drill(int searchDepth, List<Member> list, Evaluator evaluator, boolean includeCalcMembers)
+    static List<Member> drill(int searchDepth, List<Member> list, Evaluator evaluator, boolean includeCalcMembers)
+    {
+        return drill(searchDepth, list, evaluator, includeCalcMembers, false);
+    }
+
+    /**
+     * @param byTreeDepth Whether searchDepth is a depth in the tree of a parent-child hierarchy
+     *     ([Employees].[Level 02], ParentChildDepthLevels) and not a level's
+     */
+    static List<Member> drill(
+        int searchDepth, List<Member> list, Evaluator evaluator, boolean includeCalcMembers,
+        boolean byTreeDepth)
     {
         HashMap<Member,List<Member>> calcMembersByParent = getCalcMembersByParent(
                 list.get(0).getHierarchy(),
@@ -210,7 +221,7 @@ class DrilldownLevelFunDef extends FunDefBase {
             // to be "drilled" if it is immediately followed by
             // at least one descendant
             //
-            if (member.getLevel().getDepth() == searchDepth
+            if ((byTreeDepth ? member.getDepth() : member.getLevel().getDepth()) == searchDepth
                 && !FunUtil.isAncestorOf(member, nextMember, true))
             {
                 parentMembers.add(member);

@@ -826,6 +826,18 @@ public class Util extends XOMUtil {
                 name = null;
                 child = schemaReader.getElementChild(parent, name, matchType);
             }
+            // Engine .138: the unique name of a member below a hidden one
+            // names the hidden member too, [Store].[Israel].[Israel].[Haifa].
+            // A name may pass through a hidden member, not end at it.
+            if (child == null
+                && name != null
+                && i < names.size() - 1
+                && matchType.isExact()
+                && parent instanceof Member)
+            {
+                child = mondrian.rolap.RolapSchemaReader.lookupHiddenChild(
+                    schemaReader, (Member) parent, name.getName());
+            }
             // if we're doing a non-exact match, and we find a non-exact
             // match, then for an after match, return the first child
             // of each subsequent level; for a before match, return the

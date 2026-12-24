@@ -37,6 +37,8 @@ import mondrian.olap.Validator;
 import mondrian.olap.type.MemberType;
 import mondrian.olap.type.SetType;
 import mondrian.olap.type.Type;
+import mondrian.rolap.RolapConnection;
+import mondrian.rolap.RolapHierarchy;
 import mondrian.rolap.RolapLevel;
 
 import java.util.ArrayList;
@@ -62,7 +64,9 @@ import java.util.regex.Pattern;
  * <p>Those names are accepted where a per-depth level means something without a level object:
  * {@code <level>.MEMBERS}, {@code <level>.ALLMEMBERS} (the members at that depth) and
  * {@code DESCENDANTS(<member or set>, <level>[, <flag>])} (by tree depth, each flag as for a
- * level). {@link UnresolvedFunCall#accept} calls {@link #rewrite} before validating the
+ * level), and since engine .138 {@code DrilldownLevel(<set>, <level>)}, which Excel sends to
+ * expand a whole field, and {@code Ancestor(<member>, <level>)}.
+ * {@link UnresolvedFunCall#accept} calls {@link #rewrite} before validating the
  * arguments; an element that really has the name (a level or a member called "Level 01") wins.
  * Level 01 is the hierarchy's root members, at depth 1 under the All member, 0 without one.
  */
@@ -71,7 +75,66 @@ public final class ParentChildDepthLevels {
     private static final Pattern NAME =
         Pattern.compile("Level\\s+0*([1-9][0-9]{0,3})", Pattern.CASE_INSENSITIVE);
 
+    /**
+     * Above this many members, a parent-child hierarchy is reported with its
+     * one physical level: naming the levels takes the depth of every member.
+     */
+    public static final int MAX_MEMBERS = 50000;
+
     private ParentChildDepthLevels() {
+    }
+
+    /**
+     * Whether XML/A describes a hierarchy by its per-depth levels: it has one
+     * parent-child level (beside the All level) of at most
+     * {@link #MAX_MEMBERS} members. MDSCHEMA_LEVELS, MDSCHEMA_MEMBERS and the
+     * members of an Execute answer all ask here, so that they agree; the count
+     * is taken once per schema. Engine .138.
+     */
+    public static boolean isReported(RolapConnection connection, Hierarchy hierarchy) {
+        if (!(hierarchy instanceof RolapHierarchy)) {
+            return false;
+        }
+        Level parentChildLevel = null;
+        for (Level level : hierarchy.getLevels()) {
+            if (level.isAll()) {
+                continue;
+            }
+            if (parentChildLevel != null
+                || !(level instanceof RolapLevel)
+                || !((RolapLevel) level).isParentChild())
+            {
+                return false;
+            }
+            parentChildLevel = level;
+        }
+        return parentChildLevel != null
+            && ((RolapHierarchy) hierarchy).getParentChildMemberCount(
+                connection, (RolapLevel) parentChildLevel) <= MAX_MEMBERS;
+    }
+
+    /** A member's level number among the per-depth levels: its distance from the root. */
+    public static int levelNumber(Member member) {
+        int number = 0;
+        for (Member m = member.getParentMember(); m != null; m = m.getParentMember()) {
+            ++number;
+        }
+        return number;
+    }
+
+    /** The unique name of a member's per-depth level (its own level's, for the All member). */
+    public static String levelUniqueName(Member member) {
+        if (member.isAll()) {
+            return member.getLevel().getUniqueName();
+        }
+        final Hierarchy hierarchy = member.getHierarchy();
+        return levelUniqueName(
+            hierarchy, levelNumber(member) + (hierarchy.hasAll() ? 0 : 1));
+    }
+
+    /** The unique name of {@code Level NN}, numbered from 01, the root members. */
+    public static String levelUniqueName(Hierarchy hierarchy, int nameNumber) {
+        return Util.makeFqName(hierarchy, String.format("Level %02d", nameNumber));
     }
 
     /** One per-depth level: the hierarchy, its physical parent-child level and the tree depth. */
@@ -160,7 +223,70 @@ public final class ParentChildDepthLevels {
                 new Exp[] {arg},
                 new SetType(MemberType.forHierarchy(depthLevel.hierarchy)));
         }
+        if (call.getSyntax() == Syntax.Function && name.equalsIgnoreCase("DrilldownLevel")
+            && args.length >= 2 && args.length <= 4)
+        {
+            return rewriteDrilldown(args, validator);
+        }
+        if (call.getSyntax() == Syntax.Function && name.equalsIgnoreCase("Ancestor")
+            && args.length == 2)
+        {
+            return rewriteAncestor(args, validator);
+        }
         return null;
+    }
+
+    /** {@code DrilldownLevel(<set>, <per-depth level>[, INCLUDE_CALC_MEMBERS])}, engine .138. */
+    private static Exp rewriteDrilldown(Exp[] args, Validator validator) {
+        final DepthLevel depthLevel = resolve(args[1], validator);
+        if (depthLevel == null) {
+            return null;
+        }
+        boolean includeCalculated = false;
+        for (int i = 2; i < args.length; i++) {
+            if (args[i] instanceof Id
+                && DrilldownLevelFunDef.INCLUDE_CALC_MEMBERS.equalsIgnoreCase(
+                    args[i].toString().replaceAll("[\\[\\]]", "")))
+            {
+                includeCalculated = true;
+            } else if (i == args.length - 1) {
+                return null;
+            }
+        }
+        final Exp arg = validator.validate(args[0], false);
+        checkHierarchy("DrilldownLevel", depthLevel, arg);
+        return new ResolvedFunCall(
+            new DrilldownFunDef(depthLevel, includeCalculated),
+            new Exp[] {arg},
+            new SetType(MemberType.forHierarchy(depthLevel.hierarchy)));
+    }
+
+    /** {@code Ancestor(<member>, <per-depth level>)}, engine .138. */
+    private static Exp rewriteAncestor(Exp[] args, Validator validator) {
+        final DepthLevel depthLevel = resolve(args[1], validator);
+        if (depthLevel == null) {
+            return null;
+        }
+        final Exp arg = validator.validate(args[0], false);
+        checkHierarchy("Ancestor", depthLevel, arg);
+        return new ResolvedFunCall(
+            new AncestorFunDef(depthLevel),
+            new Exp[] {arg},
+            MemberType.forHierarchy(depthLevel.hierarchy));
+    }
+
+    private static void checkHierarchy(String function, DepthLevel depthLevel, Exp arg) {
+        final Type type = arg.getType();
+        final Type elementType =
+            type instanceof SetType ? ((SetType) type).getElementType() : type;
+        if (elementType instanceof mondrian.olap.type.TupleType
+            || (elementType.getHierarchy() != null
+                && !elementType.getHierarchy().equals(depthLevel.hierarchy)))
+        {
+            throw Util.newError(
+                function + " with " + depthLevel.uniqueName + " takes members of "
+                + depthLevel.hierarchy.getUniqueName());
+        }
     }
 
     private static Flag flag(Exp exp) {
@@ -251,7 +377,7 @@ public final class ParentChildDepthLevels {
             hierarchy,
             parentChildLevel,
             rootDepth + number - 1,
-            Util.makeFqName(hierarchy, String.format("Level %02d", number)));
+            levelUniqueName(hierarchy, number));
     }
 
     private static OlapElement lookup(
@@ -278,6 +404,11 @@ public final class ParentChildDepthLevels {
                 "fxh");
             this.depthLevel = depthLevel;
             this.includeCalculated = includeCalculated;
+        }
+
+        /** As written: a subselect's filter is evaluated from its text (engine .138). */
+        public void unparse(Exp[] args, java.io.PrintWriter pw) {
+            pw.print(depthLevel.uniqueName + (includeCalculated ? ".AllMembers" : ".Members"));
         }
 
         public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler) {
@@ -318,6 +449,13 @@ public final class ParentChildDepthLevels {
                 "fxx");
             this.depthLevel = depthLevel;
             this.flag = flag;
+        }
+
+        /** As written: a subselect's filter is evaluated from its text (engine .138). */
+        public void unparse(Exp[] args, java.io.PrintWriter pw) {
+            pw.print("Descendants(");
+            args[0].unparse(pw);
+            pw.print(", " + depthLevel.uniqueName + ", " + flag + ")");
         }
 
         public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler) {
@@ -395,6 +533,82 @@ public final class ParentChildDepthLevels {
                     visit(child, schemaReader, result);
                 }
             }
+        }
+    }
+
+    /** {@code DrilldownLevel}: the children of the set's members at the depth, as for a level. */
+    static final class DrilldownFunDef extends FunDefBase {
+        private final DepthLevel depthLevel;
+        private final boolean includeCalculated;
+
+        DrilldownFunDef(DepthLevel depthLevel, boolean includeCalculated) {
+            super(
+                "ParentChildLevelDrilldown",
+                "DrilldownLevel by " + depthLevel.uniqueName,
+                "fxx");
+            this.depthLevel = depthLevel;
+            this.includeCalculated = includeCalculated;
+        }
+
+        /** As written: a subselect's filter is evaluated from its text (engine .138). */
+        public void unparse(Exp[] args, java.io.PrintWriter pw) {
+            pw.print("DrilldownLevel(");
+            args[0].unparse(pw);
+            pw.print(", " + depthLevel.uniqueName + (includeCalculated ? ", INCLUDE_CALC_MEMBERS" : "") + ")");
+        }
+
+        public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler) {
+            final ListCalc listCalc = compiler.compileList(call.getArg(0));
+            return new AbstractListCalc(call, new Calc[] {listCalc}) {
+                public TupleList evaluateList(Evaluator evaluator) {
+                    final TupleList list = listCalc.evaluateList(evaluator);
+                    if (list.isEmpty()) {
+                        return list;
+                    }
+                    return new UnaryTupleList(
+                        DrilldownLevelFunDef.drill(
+                            depthLevel.treeDepth, list.slice(0), evaluator,
+                            includeCalculated, true));
+                }
+            };
+        }
+    }
+
+    /** {@code Ancestor}: the member itself or the one above it at the depth, or the null member. */
+    static final class AncestorFunDef extends FunDefBase {
+        private final DepthLevel depthLevel;
+
+        AncestorFunDef(DepthLevel depthLevel) {
+            super(
+                "ParentChildLevelAncestor",
+                "Ancestor by " + depthLevel.uniqueName,
+                "fmm");
+            this.depthLevel = depthLevel;
+        }
+
+        /** As written: a subselect's filter is evaluated from its text (engine .138). */
+        public void unparse(Exp[] args, java.io.PrintWriter pw) {
+            pw.print("Ancestor(");
+            args[0].unparse(pw);
+            pw.print(", " + depthLevel.uniqueName + ")");
+        }
+
+        public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler) {
+            final MemberCalc memberCalc = compiler.compileMember(call.getArg(0));
+            return new mondrian.calc.impl.AbstractMemberCalc(call, new Calc[] {memberCalc}) {
+                public Member evaluateMember(Evaluator evaluator) {
+                    final SchemaReader schemaReader = evaluator.getSchemaReader();
+                    Member member = memberCalc.evaluateMember(evaluator);
+                    while (member != null && !member.isNull()
+                        && member.getDepth() > depthLevel.treeDepth)
+                    {
+                        member = schemaReader.getMemberParent(member);
+                    }
+                    return member != null && member.getDepth() == depthLevel.treeDepth
+                        ? member
+                        : depthLevel.hierarchy.getNullMember();
+                }
+            };
         }
     }
 }

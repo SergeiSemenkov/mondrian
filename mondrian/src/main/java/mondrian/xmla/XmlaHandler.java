@@ -4406,6 +4406,14 @@ public class XmlaHandler {
 
         boolean isHierarchyParentChild(Hierarchy hierarchy);
 
+        /**
+         * Whether a parent-child hierarchy is described by one level per depth
+         * of its tree, [Employees].[Level 01] and so on. Engine .138.
+         */
+        default boolean hasDepthLevels(Hierarchy hierarchy) {
+            return false;
+        }
+
         int getMeasureAggregator(Member member);
 
         String getMeasureDisplayFolder(Member member);

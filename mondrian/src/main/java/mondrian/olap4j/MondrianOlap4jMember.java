@@ -13,6 +13,7 @@
 package mondrian.olap4j;
 
 import mondrian.olap.OlapElement;
+import mondrian.olap.fun.ParentChildDepthLevels;
 import mondrian.rolap.RolapConnection;
 import mondrian.rolap.RolapMeasure;
 import mondrian.server.Locus;
@@ -118,14 +119,30 @@ public class MondrianOlap4jMember
                 });
     }
 
-    public MondrianOlap4jMember getParentMember() {
-        final mondrian.olap.Member parentMember = member.getParentMember();
-        if (parentMember == null) {
-            return null;
+    /**
+     * The parent, or above a member its level hides (hideMemberIf) the nearest
+     * one that is shown, as {@code .Parent} in MDX. A member below a hidden one
+     * used to have no parent at all here. Engine .138.
+     */
+    private mondrian.olap.Member shownParent(RolapConnection conn) {
+        mondrian.olap.Member parentMember = member.getParentMember();
+        while (parentMember != null
+            && parentMember.isHidden()
+            && !conn.isExposePlaceholderMembers())
+        {
+            parentMember = parentMember.getParentMember();
         }
+        return parentMember;
+    }
+
+    public MondrianOlap4jMember getParentMember() {
         final RolapConnection conn =
             olap4jSchema.olap4jCatalog.olap4jDatabaseMetaData
                 .olap4jConnection.getMondrianConnection2();
+        final mondrian.olap.Member parentMember = shownParent(conn);
+        if (parentMember == null) {
+            return null;
+        }
         final boolean isVisible =
             Locus.execute(
                 conn,
@@ -196,7 +213,48 @@ public class MondrianOlap4jMember
     }
 
     public Object getPropertyValue(Property property) {
-        return member.getPropertyValue(property.getName());
+        final String name = property.getName();
+        if (name.equals("LEVEL_UNIQUE_NAME")
+            || name.equals("LEVEL_NUMBER")
+            || name.equals("PARENT_LEVEL")
+            || name.equals("PARENT_UNIQUE_NAME"))
+        {
+            return getPlaceProperty(name);
+        }
+        return member.getPropertyValue(name);
+    }
+
+    /**
+     * Where the member stands, as MDSCHEMA_LEVELS and MDSCHEMA_MEMBERS
+     * describe it: a parent-child member is on the level of its depth
+     * ([Employees].[Level 03], 3), and the parent is one the client sees.
+     * Engine .138.
+     */
+    private Object getPlaceProperty(String name) {
+        final RolapConnection conn =
+            olap4jSchema.olap4jCatalog.olap4jDatabaseMetaData
+                .olap4jConnection.getMondrianConnection2();
+        if (name.startsWith("LEVEL_")) {
+            if (!ParentChildDepthLevels.isReported(
+                    conn, member.getHierarchy())
+                || member.isAll())
+            {
+                return member.getPropertyValue(name);
+            }
+            return name.equals("LEVEL_NUMBER")
+                ? (Object) ParentChildDepthLevels.levelNumber(member)
+                : ParentChildDepthLevels.levelUniqueName(member);
+        }
+        final mondrian.olap.Member parent = shownParent(conn);
+        if (parent == null) {
+            return member.getPropertyValue(name);
+        }
+        if (name.equals("PARENT_UNIQUE_NAME")) {
+            return parent.getUniqueName();
+        }
+        return ParentChildDepthLevels.isReported(conn, member.getHierarchy())
+            ? ParentChildDepthLevels.levelNumber(parent)
+            : parent.getLevel().getDepth();
     }
 
     public String getPropertyFormattedValue(Property property) {

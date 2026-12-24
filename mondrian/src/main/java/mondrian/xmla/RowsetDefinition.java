@@ -5931,6 +5931,7 @@ TODO: see above
             //TODO: only support:
             // MD_STRUCTURE_FULLYBALANCED (0)
             // MD_STRUCTURE_RAGGEDBALANCED (1)
+            // MD_STRUCTURE_UNBALANCED (2), parent-child
             row.set(Structure.name, extra.getHierarchyStructure(hierarchy));
 
             row.set(IsVirtual.name, false);
@@ -6288,14 +6289,6 @@ TODO: see above
          */
         private static final String PARENT_CHILD_LEVEL_NAME_FORMAT = "Level %02d";
 
-        /**
-         * Above this many members, a parent-child hierarchy reports its single physical level
-         * rather than one level per depth. Working out the depths means enumerating every member
-         * of the hierarchy, which is affordable for an org chart or a chart of accounts but is not
-         * something a metadata request should do to an arbitrarily large dimension.
-         */
-        private static final int MAX_PARENT_CHILD_MEMBERS_FOR_LEVEL_GENERATION = 50000;
-
         protected void populateHierarchy(
             OlapConnection connection,
             Catalog catalog,
@@ -6304,7 +6297,7 @@ TODO: see above
             List<Row> rows)
             throws XmlaException, SQLException
         {
-            if (getExtra(connection).isHierarchyParentChild(hierarchy)
+            if (getExtra(connection).hasDepthLevels(hierarchy)
                 && populateParentChildHierarchy(
                     connection, catalog, cube, hierarchy, rows))
             {
@@ -6373,9 +6366,6 @@ TODO: see above
             final List<Integer> membersByDepth = new ArrayList<Integer>();
             try {
                 final List<Member> members = parentChildLevel.getMembers();
-                if (members.size() > MAX_PARENT_CHILD_MEMBERS_FOR_LEVEL_GENERATION) {
-                    return false;
-                }
                 for (Member member : members) {
                     final int depth = member.getDepth() + rootOffset;
                     if (depth < 1) {
@@ -6405,6 +6395,8 @@ TODO: see above
             for (int depth = 1; depth <= membersByDepth.size(); depth++) {
                 final String name =
                     String.format(PARENT_CHILD_LEVEL_NAME_FORMAT, depth);
+                // The root level's number is 0: Level 01 is 1 below an All level, 0 without one.
+                final int levelNumber = depth - rootOffset;
                 final String uniqueName =
                     hierarchy.getUniqueName() + "." + Util.quoteMdxIdentifier(name);
                 if (!matchesLevelRestrictions(name, uniqueName)) {
@@ -6412,7 +6404,7 @@ TODO: see above
                 }
                 outputGeneratedParentChildLevel(
                     connection, catalog, cube, hierarchy, parentChildLevel,
-                    name, uniqueName, depth, membersByDepth.get(depth - 1), rows);
+                    name, uniqueName, levelNumber, membersByDepth.get(depth - 1), rows);
             }
             return true;
         }
@@ -6443,7 +6435,7 @@ TODO: see above
             Level parentChildLevel,
             String name,
             String uniqueName,
-            int depth,
+            int levelNumber,
             int cardinality,
             List<Row> rows)
             throws XmlaException, SQLException
@@ -6461,7 +6453,7 @@ TODO: see above
             row.set(LevelName.name, name);
             row.set(LevelUniqueName.name, uniqueName);
             row.set(LevelCaption.name, name);
-            row.set(LevelNumber.name, depth);
+            row.set(LevelNumber.name, levelNumber);
             row.set(LevelCardinality.name, cardinality);
             row.set(LevelType.name, MDLEVEL_TYPE_REGULAR);
             row.set(CustomRollupSettings.name, 0);
@@ -7191,6 +7183,9 @@ TODO: see above
                     // including calculated members.
                     List<Member> members = level.getMembers();
                     outputMembers(connection, members, catalog, cube, rows);
+                } else {
+                    populateDepthLevel(
+                        connection, catalog, cube, levelUniqueName, rows);
                 }
             } else {
                 for (Dimension dimension
@@ -7198,6 +7193,42 @@ TODO: see above
                 {
                     populateDimension(
                         connection, catalog, cube, dimension, rows);
+                }
+            }
+        }
+
+        /**
+         * The members of one per-depth level of a parent-child hierarchy,
+         * [Employees].[Level 03], which is not a Level object. Engine .138.
+         */
+        private void populateDepthLevel(
+            OlapConnection connection,
+            Catalog catalog,
+            Cube cube,
+            String levelUniqueName,
+            List<Row> rows)
+            throws SQLException
+        {
+            for (Dimension dimension : cube.getDimensions()) {
+                for (Hierarchy hierarchy : dimension.getHierarchies()) {
+                    if (!levelUniqueName.startsWith(
+                            hierarchy.getUniqueName() + ".[")
+                        || !getExtra(connection).hasDepthLevels(hierarchy))
+                    {
+                        continue;
+                    }
+                    for (Level level : hierarchy.getLevels()) {
+                        for (Member member : level.getMembers()) {
+                            if (levelUniqueName.equals(
+                                    member.getPropertyValue(
+                                        Property.StandardMemberProperty
+                                            .LEVEL_UNIQUE_NAME)))
+                            {
+                                outputMember(
+                                    connection, member, catalog, cube, rows);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -7232,6 +7263,20 @@ TODO: see above
                     LOGGER.warn(
                         "RowsetDefinition.populateHierarchy: "
                         + "LevelNumber invalid");
+                    return;
+                }
+                if (getExtra(connection).hasDepthLevels(hierarchy)) {
+                    for (Level level : hierarchy.getLevels()) {
+                        for (Member member : level.getMembers()) {
+                            if (levelNumber == ((Number) member.getPropertyValue(
+                                    Property.StandardMemberProperty
+                                        .LEVEL_NUMBER)).intValue())
+                            {
+                                outputMember(
+                                    connection, member, catalog, cube, rows);
+                            }
+                        }
+                    }
                     return;
                 }
                 NamedList<Level> levels = hierarchy.getLevels();
@@ -7358,6 +7403,13 @@ TODO: see above
             if (list.contains(TreeOp_)) {
                 list.remove(TreeOp_);
                 list.remove(MemberUniqueName);
+            } else if (list.contains(LevelUniqueName)
+                && !list.contains(MemberUniqueName))
+            {
+                // populateCube has applied it. A parent-child hierarchy's own
+                // level, [Employees].[Employee Id], still finds all its
+                // members, whose rows name the level of their depth.
+                list.remove(LevelUniqueName);
             }
             return list;
         }
@@ -7412,6 +7464,15 @@ TODO: see above
             }
         }
 
+        private static int levelNumber(Member member, boolean depthLevels)
+            throws OlapException
+        {
+            return depthLevels
+                ? ((Number) member.getPropertyValue(
+                    Property.StandardMemberProperty.LEVEL_NUMBER)).intValue()
+                : member.getLevel().getDepth();
+        }
+
         private void outputMember(
             OlapConnection connection,
             Member member,
@@ -7444,7 +7505,11 @@ TODO: see above
             final Hierarchy hierarchy = level.getHierarchy();
             final Dimension dimension = hierarchy.getDimension();
 
-            int adjustedLevelDepth = level.getDepth();
+            // Engine .138: a parent-child member is on the level of its depth,
+            // as MDSCHEMA_LEVELS lists them, not on the one physical level.
+            final boolean depthLevels =
+                getExtra(connection).hasDepthLevels(hierarchy);
+            int adjustedLevelDepth = levelNumber(member, depthLevels);
 
             Row row = new Row();
             row.set(CatalogName.name, catalog.getName());
@@ -7452,7 +7517,12 @@ TODO: see above
             row.set(CubeName.name, cube.getName());
             row.set(DimensionUniqueName.name, dimension.getUniqueName());
             row.set(HierarchyUniqueName.name, hierarchy.getUniqueName());
-            row.set(LevelUniqueName.name, level.getUniqueName());
+            row.set(
+                LevelUniqueName.name,
+                depthLevels
+                    ? member.getPropertyValue(
+                        Property.StandardMemberProperty.LEVEL_UNIQUE_NAME)
+                    : level.getUniqueName());
             row.set(LevelNumber.name, adjustedLevelDepth);
             row.set(MemberOrdinal.name, 0);
             row.set(MemberName.name, member.getName());
@@ -7468,8 +7538,14 @@ TODO: see above
             if (adjustedLevelDepth == 0) {
                 row.set(ParentLevel.name, 0);
             } else {
-                row.set(ParentLevel.name, adjustedLevelDepth - 1);
+                // Under a hidden member (hideMemberIf) the parent is the
+                // nearest one shown, more than one level up. Engine .138.
                 final Member parentMember = member.getParentMember();
+                row.set(
+                    ParentLevel.name,
+                    parentMember == null
+                        ? adjustedLevelDepth - 1
+                        : levelNumber(parentMember, depthLevels));
                 if (parentMember != null) {
                     row.set(
                         ParentUniqueName.name, parentMember.getUniqueName());

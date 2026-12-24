@@ -18,6 +18,7 @@ import mondrian.olap.type.*;
 import mondrian.resource.MondrianResource;
 import mondrian.rolap.*;
 import mondrian.rolap.agg.AndPredicate;
+import mondrian.rolap.agg.ListColumnPredicate;
 import mondrian.rolap.agg.MemberColumnPredicate;
 import mondrian.rolap.agg.NotPredicate;
 import mondrian.rolap.agg.OrPredicate;
@@ -114,6 +115,14 @@ public class Query extends QueryPart {
      * not kept, so it is thrown again on the next call.
      */
     private final Map<RolapCube, Optional<StarPredicate>> subcubePredicateCache =
+        new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * The members a subselect's set gives, by the text of the query that
+     * evaluated it ({@link #addEvaluatedSetToSubcubePredicates}); kept as long
+     * as {@link #subcubePredicateCache}.
+     */
+    private final Map<String, List<Exp>> evaluatedSubcubeSets =
         new java.util.concurrent.ConcurrentHashMap<>();
 
     private final Statement statement;
@@ -987,6 +996,7 @@ public class Query extends QueryPart {
         }
         // A subcube may refer to the parameter.
         subcubePredicateCache.clear();
+        evaluatedSubcubeSets.clear();
         if (!param.isModifiable()) {
             throw MondrianResource.instance().ParameterIsNotModifiable.ex(
                 parameterName, param.getScope().name());
@@ -2551,6 +2561,33 @@ public class Query extends QueryPart {
 
     public HashMap<String, String> columnAliases = new HashMap<>();
 
+    /**
+     * Builds the subselect's predicates before the query runs. They were built
+     * where first needed, which can be inside a member cache's lock (a level's
+     * members read under the evaluator's context); a set that has to be
+     * evaluated (label, value and Top N filters) runs as a query on another
+     * thread, needs the same lock, and both waited for ever, with every later
+     * query on that hierarchy (Excel's label filter on HR's Employees,
+     * 2026-12-23; engine .138). A failure is left for the place that needs the
+     * predicate, which may not come.
+     */
+    public void prepareSubcubePredicates() {
+        if (subcube == null || !(cube instanceof RolapCube)) {
+            return;
+        }
+        final Collection<RolapCube> baseCubes =
+            ((RolapCube) cube).isVirtual()
+                ? SqlContextConstraint.getVirtualCubeBaseCubes(this)
+                : Collections.singletonList((RolapCube) cube);
+        for (RolapCube baseCube : baseCubes) {
+            try {
+                getSubcubePredicates(baseCube);
+            } catch (RuntimeException e) {
+                Util.discard(e);
+            }
+        }
+    }
+
     public StarPredicate getSubcubePredicates(RolapCube baseCube) {
         if (baseCube == null) {
             return computeSubcubePredicates(null);
@@ -2769,21 +2806,10 @@ public class Query extends QueryPart {
             slicer.getSet().unparse(pw);
         }
         pw.flush();
-        Result result;
-        try {
-            Connection connection = getConnection();
-            result = connection.execute(connection.parseQuery(text.toString()));
-        } catch (RuntimeException e) {
-            throw new UnsupportedOperationException(
-                "Subcube set could not be evaluated: " + setExp + " (" + e.getMessage() + ")", e);
-        }
-        List<Exp> members = new ArrayList<Exp>();
-        for (Position position : result.getAxes()[0].getPositions()) {
-            if (position.size() != 1) {
-                throw new UnsupportedOperationException(
-                    "Unsupported set of tuples in subcube axis: " + setExp);
-            }
-            members.add(new MemberExpr(position.get(0)));
+        List<Exp> members = evaluatedSubcubeSets.get(text.toString());
+        if (members == null) {
+            members = evaluateSubcubeSet(text.toString(), setExp);
+            evaluatedSubcubeSets.put(text.toString(), members);
         }
         if (members.isEmpty()) {
             // No member qualifies: the subselect is empty (NOT of it is everything).
@@ -2798,6 +2824,26 @@ public class Query extends QueryPart {
             new UnresolvedFunCall(
                 "{}", Syntax.Braces, members.toArray(new Exp[members.size()])),
             negated);
+    }
+
+    private List<Exp> evaluateSubcubeSet(String mdx, Exp setExp) {
+        Result result;
+        try {
+            Connection connection = getConnection();
+            result = connection.execute(connection.parseQuery(mdx));
+        } catch (RuntimeException e) {
+            throw new UnsupportedOperationException(
+                "Subcube set could not be evaluated: " + setExp + " (" + e.getMessage() + ")", e);
+        }
+        List<Exp> members = new ArrayList<Exp>();
+        for (Position position : result.getAxes()[0].getPositions()) {
+            if (position.size() != 1) {
+                throw new UnsupportedOperationException(
+                    "Unsupported set of tuples in subcube axis: " + setExp);
+            }
+            members.add(new MemberExpr(position.get(0)));
+        }
+        return members;
     }
 
     /**
@@ -2946,6 +2992,23 @@ public class Query extends QueryPart {
         return false;
     }
 
+    private static boolean isOverParentChildLevel(Exp setExp) {
+        final Type type = setExp.getType();
+        final Type elementType =
+            type instanceof SetType ? ((SetType) type).getElementType() : type;
+        final Hierarchy hierarchy =
+            elementType instanceof TupleType ? null : elementType.getHierarchy();
+        if (hierarchy == null) {
+            return false;
+        }
+        for (Level level : hierarchy.getLevels()) {
+            if (level instanceof RolapLevel && ((RolapLevel) level).isParentChild()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void addFilterToSubcubePredicates(
         RolapCube baseCube,
         List<StarPredicate> listOfSubcubeSets,
@@ -2967,8 +3030,11 @@ public class Query extends QueryPart {
         // members the role hides (Filter(...CurrentMember.Name = "WA") read WA's cells under a
         // role that sees only CA, with rollupPolicy full). There the set is evaluated as MDX
         // under the role instead, which keeps only the members the role sees.
+        // Engine .138: nor does it know that a parent-child member brings its descendants (Power
+        // BI's [Employees.Level 02] = "Derrick Whelply" gave his own salary, not the team's).
         if (!isSupportedNonEmptyFilterCondition(baseCube, conditionExp)
-            || roleRestrictsDimensionOf(setExp))
+            || roleRestrictsDimensionOf(setExp)
+            || isOverParentChildLevel(setExp))
         {
             // a caption or a measure: keep the members the Filter gives
             addEvaluatedSetToSubcubePredicates(
@@ -3542,6 +3608,44 @@ public class Query extends QueryPart {
     }
 
 
+    /**
+     * A parent-child member in a subselect keeps its descendants too, as a
+     * member of any other hierarchy does ("the ancestors and descendants of
+     * the member are included in the subcube space"). Its key alone kept the
+     * manager's own rows: Excel's selection of two managers, its label and Top
+     * N filters showed their own salaries where the same manager in WHERE gave
+     * the whole team (engine .138). The own rows are the data member's.
+     */
+    private StarPredicate withDescendants(
+        RolapStar.Column column, RolapCubeMember member)
+    {
+        final SchemaReader reader =
+            ((RolapCube) cube).getSchemaReader(null).withLocus();
+        final List<StarColumnPredicate> own = new ArrayList<StarColumnPredicate>();
+        final Deque<Member> pending = new ArrayDeque<Member>();
+        final Set<Object> keys = new HashSet<Object>();
+        final Member parent = member.getParentMember();
+        if (parent != null && !parent.isAll()
+            && ((RolapMember) parent).getKey().equals(member.getKey()))
+        {
+            // the data member: its own rows
+            return new MemberColumnPredicate(column, member);
+        }
+        pending.add(member);
+        while (!pending.isEmpty()) {
+            final RolapMember next = (RolapMember) pending.remove();
+            if (keys.add(next.getKey())) {
+                own.add(new MemberColumnPredicate(column, next));
+            }
+            for (Member child : reader.getMemberChildren(next)) {
+                if (!child.isCalculated()) {
+                    pending.add(child);
+                }
+            }
+        }
+        return own.size() == 1 ? own.get(0) : new ListColumnPredicate(column, own);
+    }
+
     private void addSetToSubcubePredicates(
         RolapCube baseCube,
         List<StarPredicate> listOfSubcubeSets,
@@ -3584,7 +3688,10 @@ public class Query extends QueryPart {
                         RolapStar.Column column =
                             rolapCubeMember.getLevel().getBaseStarKeyColumn(baseCube);
                         memberAndList.add(
-                            new MemberColumnPredicate(column, rolapCubeMember));
+                            memberWalk == memberFromSubcube
+                                && rolapCubeMember.getLevel().isParentChild()
+                                ? withDescendants(column, rolapCubeMember)
+                                : new MemberColumnPredicate(column, rolapCubeMember));
                     }
                     levelLast = memberWalk.getLevel();
                     memberWalk = memberWalk.getParentMember();

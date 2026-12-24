@@ -785,6 +785,8 @@ public class RolapConnection extends ConnectionBase {
       Result result;
       try {
         statement.start( execution );
+        query.prepareSubcubePredicates();
+        execution.checkCancelOrTimeout();
         ( (RolapCube) query.getCube() ).clearCachedAggregations( true );
         result = new RolapResult( execution, true );
         int i = 0;

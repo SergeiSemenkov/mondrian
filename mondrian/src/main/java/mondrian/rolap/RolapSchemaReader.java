@@ -499,6 +499,33 @@ public class RolapSchemaReader
         return element;
     }
 
+    /**
+     * The child of a member that its level hides (hideMemberIf) and that has
+     * this name, or null; under the reader's role. For resolving the unique
+     * names of the members below it. Engine .138.
+     */
+    public static Member lookupHiddenChild(
+        SchemaReader schemaReader, Member parent, String name)
+    {
+        final Hierarchy hierarchy = parent.getHierarchy();
+        if (!(hierarchy instanceof RolapHierarchy)
+            || !((RolapHierarchy) hierarchy).isRagged()
+            || parent.isCalculated())
+        {
+            return null;
+        }
+        final RolapSchemaReader reader = new RolapSchemaReader(
+            schemaReader.getRole(),
+            ((RolapHierarchy) hierarchy).getRolapSchema(),
+            true);
+        for (Member child : reader.getMemberChildren(parent)) {
+            if (child.isHidden() && Util.equalName(child.getName(), name)) {
+                return child;
+            }
+        }
+        return null;
+    }
+
     public Member lookupMemberChildByName(
         Member parent, Id.Segment childName, MatchType matchType)
     {

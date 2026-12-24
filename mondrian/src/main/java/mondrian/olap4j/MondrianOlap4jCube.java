@@ -191,8 +191,24 @@ class MondrianOlap4jCube
             olap4jSchema.olap4jCatalog.olap4jDatabaseMetaData.olap4jConnection;
         final Role role = olap4jConnection.getMondrianConnection().getRole();
         final SchemaReader schemaReader =
-            cube.getSchemaReader(role).withLocus();
+            schemaReader(olap4jConnection, role).withLocus();
         return lookupMember(schemaReader, nameParts);
+    }
+
+    /**
+     * The cube's reader for a role; it shows a ragged hierarchy's hidden
+     * members if the connection does (MDX Compatibility 1). Engine .138.
+     */
+    private SchemaReader schemaReader(
+        MondrianOlap4jConnection olap4jConnection, Role role)
+        throws OlapException
+    {
+        return cube instanceof mondrian.rolap.RolapCube
+            ? ((mondrian.rolap.RolapCube) cube).getSchemaReader(
+                role,
+                olap4jConnection.getMondrianConnection()
+                    .isExposePlaceholderMembers())
+            : cube.getSchemaReader(role);
     }
 
     private MondrianOlap4jMember lookupMember(
@@ -222,7 +238,7 @@ class MondrianOlap4jCube
             olap4jSchema.olap4jCatalog.olap4jDatabaseMetaData.olap4jConnection;
         final Role role = olap4jConnection.getMondrianConnection().getRole();
         final SchemaReader schemaReader =
-            cube.getSchemaReader(role).withLocus();
+            schemaReader(olap4jConnection, role).withLocus();
         final MondrianOlap4jMember member =
             lookupMember(schemaReader, nameParts);
         if (member == null) {

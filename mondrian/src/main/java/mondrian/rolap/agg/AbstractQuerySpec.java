@@ -211,11 +211,17 @@ public abstract class AbstractQuerySpec implements QuerySpec {
         // Add ORDER BY clause to make the results deterministic.
         // Derby has a bug with ORDER BY, so ignore it.
         if (isOrdered()) {
-            sqlQuery.addOrderBy(
-                    expr,
-                    alias,
-                    true, false, false, true);
+            addOrderBy(sqlQuery, expr, alias);
         }
+    }
+
+    /**
+     * Sorts by a selected column.
+     *
+     * @param alias The column's alias, as returned by addSelect
+     */
+    protected void addOrderBy(SqlQuery sqlQuery, String expr, String alias) {
+        sqlQuery.addOrderBy(expr, alias, true, false, false, true);
     }
 
 
