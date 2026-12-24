@@ -18,7 +18,6 @@ import mondrian.olap.type.*;
 import mondrian.resource.MondrianResource;
 import mondrian.rolap.*;
 import mondrian.rolap.agg.AndPredicate;
-import mondrian.rolap.agg.ListColumnPredicate;
 import mondrian.rolap.agg.MemberColumnPredicate;
 import mondrian.rolap.agg.NotPredicate;
 import mondrian.rolap.agg.OrPredicate;
@@ -3608,44 +3607,6 @@ public class Query extends QueryPart {
     }
 
 
-    /**
-     * A parent-child member in a subselect keeps its descendants too, as a
-     * member of any other hierarchy does ("the ancestors and descendants of
-     * the member are included in the subcube space"). Its key alone kept the
-     * manager's own rows: Excel's selection of two managers, its label and Top
-     * N filters showed their own salaries where the same manager in WHERE gave
-     * the whole team (engine .138). The own rows are the data member's.
-     */
-    private StarPredicate withDescendants(
-        RolapStar.Column column, RolapCubeMember member)
-    {
-        final SchemaReader reader =
-            ((RolapCube) cube).getSchemaReader(null).withLocus();
-        final List<StarColumnPredicate> own = new ArrayList<StarColumnPredicate>();
-        final Deque<Member> pending = new ArrayDeque<Member>();
-        final Set<Object> keys = new HashSet<Object>();
-        final Member parent = member.getParentMember();
-        if (parent != null && !parent.isAll()
-            && ((RolapMember) parent).getKey().equals(member.getKey()))
-        {
-            // the data member: its own rows
-            return new MemberColumnPredicate(column, member);
-        }
-        pending.add(member);
-        while (!pending.isEmpty()) {
-            final RolapMember next = (RolapMember) pending.remove();
-            if (keys.add(next.getKey())) {
-                own.add(new MemberColumnPredicate(column, next));
-            }
-            for (Member child : reader.getMemberChildren(next)) {
-                if (!child.isCalculated()) {
-                    pending.add(child);
-                }
-            }
-        }
-        return own.size() == 1 ? own.get(0) : new ListColumnPredicate(column, own);
-    }
-
     private void addSetToSubcubePredicates(
         RolapCube baseCube,
         List<StarPredicate> listOfSubcubeSets,
@@ -3690,7 +3651,8 @@ public class Query extends QueryPart {
                         memberAndList.add(
                             memberWalk == memberFromSubcube
                                 && rolapCubeMember.getLevel().isParentChild()
-                                ? withDescendants(column, rolapCubeMember)
+                                ? RolapCubeLevel.withDescendants(
+                                    (RolapCube) cube, column, rolapCubeMember)
                                 : new MemberColumnPredicate(column, rolapCubeMember));
                     }
                     levelLast = memberWalk.getLevel();

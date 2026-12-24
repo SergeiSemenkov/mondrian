@@ -15,6 +15,8 @@ import mondrian.olap.*;
 import mondrian.rolap.agg.*;
 import mondrian.spi.MemberFormatter;
 
+import java.util.*;
+
 /**
  * RolapCubeLevel wraps a RolapLevel for a specific Cube.
  *
@@ -322,6 +324,46 @@ public class RolapCubeLevel extends RolapLevel {
             closedPeerCubeLevel);
     }
 
+    /**
+     * The rows of a parent-child member with its descendants, by their keys.
+     *
+     * <p>A subselect keeps a member's descendants, as it does in any other
+     * hierarchy ("the ancestors and descendants of the member are included in
+     * the subcube space"); a manager's key alone kept the manager's own rows
+     * (engine .138). A drillthrough returns the rows its cell was calculated
+     * from, so it needs the same (engine .140). Not a join to the closure
+     * table: two members' overlapping teams would give a row twice. The own
+     * rows are the data member's.
+     */
+    public static StarColumnPredicate withDescendants(
+        RolapCube cube, RolapStar.Column column, RolapCubeMember member)
+    {
+        final Member parent = member.getParentMember();
+        if (parent != null && !parent.isAll()
+            && ((RolapMember) parent).getKey().equals(member.getKey()))
+        {
+            // the data member: its own rows
+            return new MemberColumnPredicate(column, member);
+        }
+        final SchemaReader reader = cube.getSchemaReader(null).withLocus();
+        final List<StarColumnPredicate> own = new ArrayList<StarColumnPredicate>();
+        final Deque<Member> pending = new ArrayDeque<Member>();
+        final Set<Object> keys = new HashSet<Object>();
+        pending.add(member);
+        while (!pending.isEmpty()) {
+            final RolapMember next = (RolapMember) pending.remove();
+            if (keys.add(next.getKey())) {
+                own.add(new MemberColumnPredicate(column, next));
+            }
+            for (Member child : reader.getMemberChildren(next)) {
+                if (!child.isCalculated()) {
+                    pending.add(child);
+                }
+            }
+        }
+        return own.size() == 1 ? own.get(0) : new ListColumnPredicate(column, own);
+    }
+
     public MemberFormatter getMemberFormatter() {
         return rolapLevel.getMemberFormatter();
     }
@@ -380,6 +422,18 @@ public class RolapCubeLevel extends RolapLevel {
             RolapCube baseCube,
             CellRequest request)
         {
+            return constrainRequest(member, baseCube, request, false);
+        }
+
+        /**
+         * @param descendants Whether the member stands for its descendants too
+         */
+        boolean constrainRequest(
+            RolapCubeMember member,
+            RolapCube baseCube,
+            CellRequest request,
+            boolean descendants)
+        {
             assert member.getLevel() == cubeLevel;
             Object memberKey = member.member.getKey();
             if (memberKey == null) {
@@ -407,6 +461,9 @@ public class RolapCubeLevel extends RolapLevel {
             final StarColumnPredicate predicate;
             if (isMemberCalculated && !member.isParentChildLeaf()) {
                 predicate = null;
+            } else if (descendants) {
+                predicate =
+                    withDescendants(cubeLevel.getCube(), column, member);
             } else {
                 predicate = new ValueColumnPredicate(column, memberKey);
             }
@@ -570,8 +627,10 @@ public class RolapCubeLevel extends RolapLevel {
                 return regularLevelReader.constrainRequest(
                     member, baseCube, request);
             } else if (request.drillThrough) {
+                // The rows of the whole team, as the cell counts them. It was
+                // the manager's own rows until engine .140.
                 return regularLevelReader.constrainRequest(
-                    member.getDataMember(), baseCube, request);
+                    member, baseCube, request, true);
             } else {
                 // isn't creating a member on the fly a bad idea?
                 RolapMember wrappedMember =

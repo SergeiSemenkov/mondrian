@@ -395,10 +395,15 @@ public class RolapCell implements Cell {
                         .getBaseStarKeyColumn(
                             getDrillThroughBaseCube());
                 // Add a predicate for the member at this level
+                // (a parent-child member: with its descendants)
                 predicates.add(
-                    new MemberColumnPredicate(
-                        column,
-                        rolapCubeMember));
+                    memberWalk == member && column != null
+                        && rolapCubeMember.getLevel().isParentChild()
+                        ? RolapCubeLevel.withDescendants(
+                            result.getCube(), column, rolapCubeMember)
+                        : new MemberColumnPredicate(
+                            column,
+                            rolapCubeMember));
             }
             levelLast = memberWalk.getLevel();
             // Walk up the hierarchy
