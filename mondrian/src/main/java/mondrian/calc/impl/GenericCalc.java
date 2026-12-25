@@ -145,9 +145,9 @@ public abstract class GenericCalc
     }
 
     public Date evaluateDateTime(Evaluator evaluator) {
-        final Object o = evaluate(evaluator);
+        final Object o = typedValue(evaluator);
         try {
-            return (Date) o;
+            return FunUtil.toDate(o);
         } catch (ClassCastException e) {
             throw evaluator.newEvalException(null, msg(TypeEnum.DATETIME, o));
         }

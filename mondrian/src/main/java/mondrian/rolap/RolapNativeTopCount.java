@@ -102,7 +102,7 @@ public class RolapNativeTopCount extends RolapNativeSet {
             if (orderByExpr != null) {
                 RolapNativeSql sql =
                     new RolapNativeSql(
-                        sqlQuery, aggStar, getEvaluator(), null);
+                        sqlQuery, aggStar, getEvaluator());
                 final String orderBySql =
                     sql.generateTopCountOrderBy(orderByExpr);
                 boolean nullable =
@@ -243,7 +243,7 @@ public class RolapNativeTopCount extends RolapNativeSet {
         SqlQuery sqlQuery = SqlQuery.newQuery(ds, "NativeTopCount");
         RolapNativeSql sql =
             new RolapNativeSql(
-                sqlQuery, null, evaluator, null);
+                sqlQuery, null, evaluator);
         Exp orderByExpr = null;
         if (args.length == 3) {
             orderByExpr = args[2];

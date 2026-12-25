@@ -15,6 +15,7 @@ import mondrian.mdx.ResolvedFunCall;
 import mondrian.olap.*;
 import mondrian.olap.type.TypeUtil;
 import mondrian.resource.MondrianResource;
+import mondrian.rolap.AggregatedSetMember;
 import mondrian.rolap.*;
 
 import java.util.*;
@@ -158,7 +159,11 @@ public class ValidMeasureFunDef extends FunDefBase
             Member[] currentMembers = evaluator.getMembers();
             List<Member> calculatedMembers = new ArrayList<Member>();
             for (Member currentMember : currentMembers) {
-                if (currentMember.isCalculated()) {
+                // A set Aggregate evaluates this measure over (engine .141)
+                // restricts nothing on a dimension the measure has not.
+                if (currentMember.isCalculated()
+                    && !(currentMember instanceof AggregatedSetMember))
+                {
                     calculatedMembers.add(currentMember);
                 }
             }

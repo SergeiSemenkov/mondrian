@@ -370,7 +370,9 @@ public class CrossJoinArgFactory {
     {
         // is this "CrossJoin([A].children, [B].children)"
         if (!"Crossjoin".equalsIgnoreCase(fun.getName())
-            && !"NonEmptyCrossJoin".equalsIgnoreCase(fun.getName()))
+            && !"NonEmptyCrossJoin".equalsIgnoreCase(fun.getName())
+            // the SQL joins the attributes through their own table
+            && !"AttributeCrossJoin".equalsIgnoreCase(fun.getName()))
         {
             return null;
         }

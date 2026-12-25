@@ -907,6 +907,9 @@ public class BuiltinFunTable extends FunTableImpl {
 
         builder.define(CrossJoinFunDef.Resolver);
         builder.define(NonEmptyCrossJoinFunDef.Resolver);
+
+        // non-standard: AttributeCrossJoin(<Set1>, <Set2>)
+        builder.define(AttributeCrossJoinFunDef.Resolver);
         builder.define(CrossJoinFunDef.StarResolver);
         builder.define(DescendantsFunDef.Resolver);
         builder.define(DescendantsFunDef.Resolver2);
@@ -1893,6 +1896,11 @@ public class BuiltinFunTable extends FunTableImpl {
             }
         });
 
+        // <DateTime> = <DateTime>, and the other comparisons (engine .141)
+        for (String operator : new String[] {"=", "<>", "<", "<=", ">", ">="}) {
+            builder.define(new DateTimeComparison(operator));
+        }
+
         // <String Expression> = <String Expression>
         builder.define(
             new FunDefBase(
@@ -2302,6 +2310,48 @@ public class BuiltinFunTable extends FunTableImpl {
         return instance;
     }
 
+
+    /**
+     * Compares two dates. A date attribute's key could not be compared with
+     * DateSerial at all ("No function matches signature '&lt;DateTime&gt; =
+     * &lt;DateTime&gt;'"), so a DAX filter on a date column failed.
+     */
+    private static class DateTimeComparison extends FunDefBase {
+        private final String operator;
+
+        DateTimeComparison(String operator) {
+            super(operator, "Compares two dates.", "ibDD");
+            this.operator = operator;
+        }
+
+        public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler) {
+            final Calc calc0 = compiler.compileScalar(call.getArg(0), false);
+            final Calc calc1 = compiler.compileScalar(call.getArg(1), false);
+            final boolean less = operator.startsWith("<");
+            final boolean more = operator.endsWith(">")
+                || operator.startsWith(">");
+            final boolean same = operator.endsWith("=");
+            return new AbstractBooleanCalc(call, new Calc[] {calc0, calc1}) {
+                public boolean evaluateBoolean(Evaluator evaluator) {
+                    final java.util.Date d0 = date(calc0, evaluator);
+                    final java.util.Date d1 = date(calc1, evaluator);
+                    if (d0 == null || d1 == null) {
+                        return BooleanNull;
+                    }
+                    final int c = Long.compare(d0.getTime(), d1.getTime());
+                    return c < 0 ? less : c > 0 ? more : same;
+                }
+            };
+        }
+
+        private static java.util.Date date(Calc calc, Evaluator evaluator) {
+            final Object o = calc.evaluate(evaluator);
+            return o == null || o == mondrian.olap.Util.nullValue
+                || o == mondrian.rolap.RolapUtil.sqlNullValue
+                ? null : toDate(o);
+        }
+    }
 }
+
 
 // End BuiltinFunTable.java

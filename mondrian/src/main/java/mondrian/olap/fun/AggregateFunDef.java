@@ -16,12 +16,10 @@ import mondrian.mdx.MemberExpr;
 import mondrian.mdx.ResolvedFunCall;
 import mondrian.olap.*;
 import mondrian.olap.Role.RollupPolicy;
+import mondrian.rolap.AggregatedSetMember;
 import mondrian.rolap.RolapAggregator;
 import mondrian.rolap.RolapEvaluator;
 import mondrian.rolap.RolapHierarchy;
-
-import org.apache.logging.log4j.Logger;
-import org.apache.logging.log4j.LogManager;
 
 import org.eigenbase.util.property.IntegerProperty;
 
@@ -37,8 +35,6 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
 
     private static final String TIMING_NAME =
         AggregateFunDef.class.getSimpleName();
-    private static final Logger LOGGER =
-        LogManager.getLogger(AggregateFunDef.class);
     static final ReflectiveMultiResolver resolver =
         new ReflectiveMultiResolver(
             "Aggregate", "Aggregate(<Set>[, <Numeric Expression>])",
@@ -62,11 +58,7 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
                 return m;
             }
         }
-        // Since the expression is not a base measure, we won't
-        // attempt to determine the aggregator and will simply sum.
-        LOGGER.warn(
-            "Unable to determine aggregator for non-base measures "
-            + "in 2nd parameter of Aggregate(), summing: " + exp.toString());
+        // Not a base measure: see AggregateCalc.evaluateExpression.
         return null;
     }
 
@@ -85,6 +77,12 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
         private final ListCalc listCalc;
         private final Calc calc;
         private final Member member;
+
+        /**
+         * What an expression other than a stored measure reads; worked out at
+         * the first evaluation, when every formula of the query is resolved.
+         */
+        private volatile AggregatedExpression expression;
 
         /** How the set is defined, when SQL can say it by its definition; else null. */
         private final TupleFilterDefinition definition;
@@ -139,12 +137,49 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
                 }
                 if (member != null) {
                     evaluator.setContext(member);
+                } else if (evaluator instanceof RolapEvaluator
+                    && exp instanceof ResolvedFunCall
+                    && ((ResolvedFunCall) exp).getArgCount() > 1)
+                {
+                    return evaluateExpression(evaluator, list);
                 }
                 return aggregate(calc, evaluator, list);
             } finally {
                 evaluator.restore(savepoint);
                 evaluator.getTiming().markEnd(TIMING_NAME);
             }
+        }
+
+        /**
+         * A calculated measure, or another expression over measures, is
+         * evaluated once for the whole set, each stored measure it reads being
+         * aggregated by its own aggregator. Until engine .141 the aggregator
+         * was that of the context's measure, the cube's default: a sum added
+         * up ratios and distinct counts member by member, and a distinct count
+         * answered with the default measure instead of the expression.
+         *
+         * <p>An expression that reads the current member of the set's own
+         * hierarchy (a prior year, over a set of years) has no answer for the
+         * set as a whole; it is still added up, member by member.
+         */
+        private Object evaluateExpression(Evaluator evaluator, TupleList list) {
+            AggregatedExpression reads = expression;
+            if (reads == null) {
+                final ResolvedFunCall call = (ResolvedFunCall) exp;
+                reads = new AggregatedExpression(call.getArg(0), call.getArg(1));
+                expression = reads;
+            }
+            if (!reads.readsMeasure) {
+                return aggregate(calc, evaluator, list);
+            }
+            if (list.size() == 0) {
+                return Util.nullValue;
+            }
+            if (list.size() == 1 || !reads.readsCurrentMember) {
+                return AggregatedSetMember.evaluate(calc, evaluator, list);
+            }
+            evaluator.setNonEmpty(false);
+            return RolapAggregator.Sum.aggregate(evaluator, list, calc);
         }
 
         /**

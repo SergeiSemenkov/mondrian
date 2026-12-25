@@ -10,11 +10,15 @@
 */
 package mondrian.rolap;
 
+import mondrian.calc.TupleList;
 import mondrian.olap.Exp;
 import mondrian.olap.FunDef;
 import mondrian.olap.NativeEvaluator;
+import mondrian.rolap.cache.SmartCache;
+import mondrian.rolap.cache.SoftSmartCache;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReadWriteLock;
@@ -32,6 +36,10 @@ public class RolapNativeRegistry extends RolapNative {
     private final ReadWriteLock readWriteLock = new ReentrantReadWriteLock();
     private final Lock readLock = readWriteLock.readLock();
     private final Lock writeLock = readWriteLock.writeLock();
+
+    /** Combinations of one dimension's attributes, by cube and levels ({@link AttributeAutoExist}). */
+    private final SmartCache<List<String>, TupleList> combinations =
+        new SoftSmartCache<List<String>, TupleList>();
 
     public RolapNativeRegistry() {
         super.setEnabled(true);
@@ -110,7 +118,16 @@ public class RolapNativeRegistry extends RolapNative {
         }
     }
 
+    TupleList getCombinations(List<String> key) {
+        return combinations.get(key);
+    }
+
+    void putCombinations(List<String> key, TupleList tuples) {
+        combinations.put(key, tuples);
+    }
+
     void flushAllNativeSetCache() {
+        combinations.clear();
         readLock.lock();
         try {
             for (String key : nativeEvaluatorMap.keySet()) {

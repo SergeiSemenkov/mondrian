@@ -109,5 +109,31 @@ public class ClickHouseDialect extends JdbcDialectImpl {
     public String getDefaultUnion() {
         return "union distinct";
     }
-}
 
+    /**
+     * TIMESTAMP '1997-03-05 00:00:00.0' is toDateTime(...) in ClickHouse, which
+     * takes no fraction ("Cannot parse string ... as DateTime"), and
+     * java.sql.Timestamp always writes one: every filter on a DateTime key
+     * failed. A fraction that says something needs toDateTime64.
+     */
+    @Override
+    public void quoteTimestampLiteral(StringBuilder buf, String value) {
+        final java.sql.Timestamp timestamp;
+        try {
+            timestamp = java.sql.Timestamp.valueOf(value.replace('T', ' '));
+        } catch (IllegalArgumentException ex) {
+            throw new NumberFormatException(
+                "Illegal TIMESTAMP literal:  " + value);
+        }
+        final String text = timestamp.toString();
+        if (timestamp.getNanos() == 0) {
+            buf.append("TIMESTAMP ");
+            Util.singleQuoteString(text.substring(0, text.indexOf('.')), buf);
+        } else {
+            buf.append("toDateTime64(");
+            Util.singleQuoteString(text, buf);
+            buf.append(", ").append(text.length() - text.indexOf('.') - 1)
+                .append(')');
+        }
+    }
+}

@@ -683,6 +683,27 @@ public class FunUtil extends Util {
   }
 
   /**
+   * A date-time value as a driver gives it: java.sql's types are dates, java.time's (ClickHouse) are not.
+   *
+   * @throws ClassCastException if it is none
+   */
+  public static Date toDate( Object o ) {
+    if ( o instanceof java.time.LocalDate ) {
+      return java.sql.Timestamp.valueOf( ( (java.time.LocalDate) o ).atStartOfDay() );
+    }
+    if ( o instanceof java.time.LocalDateTime ) {
+      return java.sql.Timestamp.valueOf( (java.time.LocalDateTime) o );
+    }
+    if ( o instanceof java.time.ZonedDateTime ) {
+      return java.sql.Timestamp.valueOf( ( (java.time.ZonedDateTime) o ).toLocalDateTime() );
+    }
+    if ( o instanceof java.time.OffsetDateTime ) {
+      return java.sql.Timestamp.valueOf( ( (java.time.OffsetDateTime) o ).toLocalDateTime() );
+    }
+    return (Date) o;
+  }
+
+  /**
    * Decodes a string of parameter types into an array of type codes.
    *
    * <p>Each character is decoded using {@link #decodeCategory(String, int)}.

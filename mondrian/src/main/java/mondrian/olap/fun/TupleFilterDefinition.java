@@ -101,6 +101,7 @@ public final class TupleFilterDefinition {
         ResolvedFunCall call = (ResolvedFunCall) exp;
         String name = call.getFunName();
         if ("CrossJoin".equalsIgnoreCase(name) || "NonEmptyCrossJoin".equalsIgnoreCase(name)
+            || "AttributeCrossJoin".equalsIgnoreCase(name)
             || "*".equals(name))
         {
             for (Exp arg : call.getArgs()) {

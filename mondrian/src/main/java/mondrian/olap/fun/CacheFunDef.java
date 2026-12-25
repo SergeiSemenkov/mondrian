@@ -14,6 +14,7 @@ import mondrian.calc.impl.GenericCalc;
 import mondrian.calc.impl.GenericIterCalc;
 import mondrian.mdx.ResolvedFunCall;
 import mondrian.olap.*;
+import mondrian.rolap.AggregatedSetMember;
 import mondrian.olap.type.SetType;
 import mondrian.olap.type.Type;
 
@@ -57,10 +58,11 @@ public class CacheFunDef extends FunDefBase {
         final Exp exp = call.getArg(0);
         final ExpCacheDescriptor cacheDescriptor =
                 new ExpCacheDescriptor(exp, compiler);
+        final boolean existing = containsExisting(exp);
         if (call.getType() instanceof SetType) {
             return new GenericIterCalc(call) {
                 public Object evaluate(Evaluator evaluator) {
-                    return evaluator.getCachedResult(cacheDescriptor);
+                    return cached(evaluator, cacheDescriptor, existing);
                 }
 
                 public Calc[] getCalcs() {
@@ -75,7 +77,7 @@ public class CacheFunDef extends FunDefBase {
         } else {
             return new GenericCalc(call) {
                 public Object evaluate(Evaluator evaluator) {
-                    return evaluator.getCachedResult(cacheDescriptor);
+                    return cached(evaluator, cacheDescriptor, existing);
                 }
 
                 public Calc[] getCalcs() {
@@ -87,6 +89,35 @@ public class CacheFunDef extends FunDefBase {
                 }
             };
         }
+    }
+
+    /**
+     * EXISTING beneath a query's Aggregate(set) member reads that set, which
+     * may follow members the cache's key does not have; EXISTING keeps its own
+     * result by the set (engine .141).
+     */
+    private static Object cached(
+        Evaluator evaluator, ExpCacheDescriptor descriptor, boolean existing)
+    {
+        return existing && AggregatedSetMember.inContext(evaluator)
+            ? descriptor.evaluate(evaluator)
+            : evaluator.getCachedResult(descriptor);
+    }
+
+    private static boolean containsExisting(Exp exp) {
+        if (!(exp instanceof ResolvedFunCall)) {
+            return false;
+        }
+        final ResolvedFunCall call = (ResolvedFunCall) exp;
+        if (call.getFunDef() instanceof ExistingFunDef) {
+            return true;
+        }
+        for (Exp arg : call.getArgs()) {
+            if (containsExisting(arg)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static class CacheFunResolver extends ResolverBase {

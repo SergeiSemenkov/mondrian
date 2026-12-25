@@ -445,7 +445,8 @@ public class RolapNativeCrossJoin extends RolapNativeSet {
             final Exp[] args = funCall.getArgs();
             if ((fun != null)
                 && ("Crossjoin".equalsIgnoreCase(fun.getName())
-                    || "NonEmptyCrossJoin".equalsIgnoreCase(fun.getName()))
+                    || "NonEmptyCrossJoin".equalsIgnoreCase(fun.getName())
+                    || "AttributeCrossJoin".equalsIgnoreCase(fun.getName()))
                 && args.length == 2)
             {
                 flattenCrossJoinOperands(args[0], into);

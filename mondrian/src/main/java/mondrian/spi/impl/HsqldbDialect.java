@@ -41,8 +41,14 @@ public class HsqldbDialect extends JdbcDialectImpl {
         String value,
         Date date)
     {
-        // Hsqldb accepts '2008-01-23' but not SQL:2003 format.
-        Util.singleQuoteString(value, buf);
+        // HSQLDB 1.8 accepted '2008-01-23' only; 2.x takes DATE '2008-01-23',
+        // and refuses a list of the plain strings, IN ('1997-03-05',
+        // '1997-07-01'): "incompatible data types in combination".
+        if (productVersion.startsWith("1.")) {
+            Util.singleQuoteString(value, buf);
+        } else {
+            super.quoteDateLiteral(buf, value, date);
+        }
     }
 
     public String generateInline(

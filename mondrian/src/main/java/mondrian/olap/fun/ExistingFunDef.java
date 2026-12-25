@@ -23,6 +23,7 @@ import mondrian.olap.Hierarchy;
 import mondrian.olap.Member;
 import mondrian.olap.Validator;
 import mondrian.olap.type.Type;
+import mondrian.rolap.AggregatedSetMember;
 import mondrian.rolap.RolapCubeMember;
 import mondrian.rolap.RolapLevel;
 
@@ -126,6 +127,8 @@ public class ExistingFunDef extends FunDefBase {
         // The cached list is shared: hand out a copy only to a caller that
         // needs a list it can change (Count, Tail, Head, Item read it).
         final boolean mutable = mutableRequired(compiler);
+        final Set<Hierarchy> hierarchies =
+            AggregatedExpression.hierarchies(call.getArg(0));
         return new AbstractListCalc(call, new Calc[] {setArg}, mutable) {
             public boolean dependsOn(Hierarchy hierarchy) {
                 return compute.dependsOn(hierarchy);
@@ -133,6 +136,33 @@ public class ExistingFunDef extends FunDefBase {
 
             public TupleList evaluateList(Evaluator evaluator) {
                 CALLS.incrementAndGet();
+                if (hierarchies == null) {
+                    return existing(evaluator);
+                }
+                // Engine .141: beneath a query's Aggregate(<set>) member the
+                // context is that set.
+                int savepoint = -1;
+                try {
+                    for (Hierarchy hierarchy : hierarchies) {
+                        final Member member =
+                            AggregatedSetMember.contextMember(
+                                evaluator, hierarchy);
+                        if (member != evaluator.getContext(hierarchy)) {
+                            if (savepoint < 0) {
+                                savepoint = evaluator.savepoint();
+                            }
+                            evaluator.setContext(member);
+                        }
+                    }
+                    return existing(evaluator);
+                } finally {
+                    if (savepoint >= 0) {
+                        evaluator.restore(savepoint);
+                    }
+                }
+            }
+
+            private TupleList existing(Evaluator evaluator) {
                 if (descriptor == null || hasCompoundSlicer(evaluator)) {
                     return compute.evaluateList(evaluator);
                 }

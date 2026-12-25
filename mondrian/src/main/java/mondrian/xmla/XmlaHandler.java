@@ -462,6 +462,7 @@ public class XmlaHandler {
     //
     public static final String XSD_BOOLEAN = "xsd:boolean";
     public static final String XSD_STRING = "xsd:string";
+    public static final String XSD_DATE_TIME = "xsd:dateTime";
     public static final String XSD_UNSIGNED_INT = "xsd:unsignedInt";
 
     public static final String XSD_BYTE = "xsd:byte";
@@ -3610,6 +3611,25 @@ public class XmlaHandler {
             super(name);
         }
 
+        /** A date or a time stamp as xsd:dateTime, without a time zone; null for any other value. */
+        static String xsdDateTime(Object value) {
+            if (value instanceof java.sql.Time
+                || !(value instanceof java.util.Date)
+                && !(value instanceof java.time.temporal.Temporal))
+            {
+                return null;
+            }
+            try {
+                return new java.sql.Timestamp(
+                    mondrian.olap.fun.FunUtil.toDate(value).getTime())
+                    .toLocalDateTime()
+                    .format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+            } catch (ClassCastException e) {
+                // a time of day alone
+                return null;
+            }
+        }
+
         public void metadata(SaxWriter writer) {
             writer.element(
                 "xsd:element",
@@ -3637,6 +3657,16 @@ public class XmlaHandler {
             if (INT64.equals(dataType) && value instanceof Number) {
                 writer.startElement(encodedName, "xsi:type", XSD_LONG);
                 writer.characters(String.valueOf(((Number) value).longValue()));
+                writer.endElement();
+                return;
+            }
+
+            // A date column is declared DateTime in the model Power BI reads (CSDL), and was
+            // answered with text, "1997-01-01 00:00:00.0". Engine .141.
+            final String dateTime = xsdDateTime(value);
+            if (dateTime != null) {
+                writer.startElement(encodedName, "xsi:type", XSD_DATE_TIME);
+                writer.characters(dateTime);
                 writer.endElement();
                 return;
             }

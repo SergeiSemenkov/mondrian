@@ -45,7 +45,8 @@ public class RolapNativeSql {
     RolapStoredMeasure storedMeasure;
     final AggStar aggStar;
     final Evaluator evaluator;
-    final RolapLevel rolapLevel;
+    /** The levels of the filtered set, one for each hierarchy of its tuples. */
+    private final RolapLevel[] levels;
 
     /**
      * We remember one of the measures so we can generate
@@ -81,6 +82,37 @@ public class RolapNativeSql {
 
     private RolapStar getStar(RolapStoredMeasure m) {
         return ((RolapStar.Measure) m.getStarMeasure()).getStar();
+    }
+
+    /**
+     * The level of the filtered set that a condition's CurrentMember stands on,
+     * or null when the set has no such hierarchy: the condition is then left to
+     * the engine. Matched by hierarchy among all levels of a crossjoin. It was
+     * the first level whenever the dimension was the same, and in the attribute
+     * model every column of a table is a hierarchy of one dimension, so
+     * Filter(CrossJoin(states, cities), City.Caption = "Portland") looked for a
+     * state named Portland (until engine .141).
+     */
+    private RolapLevel filteredLevel(Exp exp) {
+        if (!(exp instanceof DimensionExpr)
+            && !(exp instanceof HierarchyExpr)
+            && !(exp instanceof LevelExpr))
+        {
+            return null;
+        }
+        final mondrian.olap.Hierarchy hierarchy = exp.getType().getHierarchy();
+        if (hierarchy == null) {
+            return null;
+        }
+        for (RolapLevel level : levels) {
+            if (level != null
+                && level.getHierarchy().getUniqueName()
+                    .equals(hierarchy.getUniqueName()))
+            {
+                return level;
+            }
+        }
+        return null;
     }
 
     /**
@@ -331,30 +363,8 @@ public class RolapNativeSql {
                 return null;
             }
 
-            // Must be a dimension, a hierarchy or a level.
-            final RolapCubeDimension dimension;
-            final Exp dimExpr = ((ResolvedFunCall)currMemberExpr).getArg(0);
-            if (dimExpr instanceof DimensionExpr) {
-                dimension =
-                    (RolapCubeDimension) evaluator.getCachedResult(
-                        new ExpCacheDescriptor(dimExpr, evaluator));
-            } else if (dimExpr instanceof HierarchyExpr) {
-                final RolapCubeHierarchy hierarchy =
-                    (RolapCubeHierarchy) evaluator.getCachedResult(
-                        new ExpCacheDescriptor(dimExpr, evaluator));
-                dimension = (RolapCubeDimension) hierarchy.getDimension();
-            } else if (dimExpr instanceof LevelExpr) {
-                final RolapCubeLevel level =
-                    (RolapCubeLevel) evaluator.getCachedResult(
-                        new ExpCacheDescriptor(dimExpr, evaluator));
-                dimension = (RolapCubeDimension) level.getDimension();
-            } else {
-                return null;
-            }
-
-            if (rolapLevel != null
-                && dimension.equals(rolapLevel.getDimension()))
-            {
+            final RolapLevel rolapLevel = filteredLevel(((ResolvedFunCall) currMemberExpr).getArg(0));
+            if (rolapLevel != null) {
                 // We can't use the evaluator because the filter is filtering
                 // a set which is uses same dimension as the predicate.
                 // We must use, in order of priority,
@@ -919,26 +929,8 @@ public class RolapNativeSql {
 
             // Get the hierarchy/level/dimension expression
             final Exp dimExpr = memberCall.getArg(0);
-            final RolapCubeDimension dimension;
-
-            if (dimExpr instanceof DimensionExpr) {
-                dimension = (RolapCubeDimension) evaluator.getCachedResult(
-                    new ExpCacheDescriptor(dimExpr, evaluator));
-            } else if (dimExpr instanceof HierarchyExpr) {
-                final RolapCubeHierarchy hierarchy =
-                    (RolapCubeHierarchy) evaluator.getCachedResult(
-                        new ExpCacheDescriptor(dimExpr, evaluator));
-                dimension = (RolapCubeDimension) hierarchy.getDimension();
-            } else if (dimExpr instanceof LevelExpr) {
-                final RolapCubeLevel level =
-                    (RolapCubeLevel) evaluator.getCachedResult(
-                        new ExpCacheDescriptor(dimExpr, evaluator));
-                dimension = (RolapCubeDimension) level.getDimension();
-            } else {
-                return null;
-            }
-
-            if (rolapLevel != null && dimension.equals(rolapLevel.getDimension())) {
+            final RolapLevel rolapLevel = filteredLevel(dimExpr);
+            if (rolapLevel != null) {
                 // We can use the rolapLevel to get the appropriate expression
                 final boolean useCaption = "Caption".equalsIgnoreCase(funName);
                 final MondrianDef.Expression expression = useCaption
@@ -1003,10 +995,10 @@ public class RolapNativeSql {
         SqlQuery sqlQuery,
         AggStar aggStar,
         Evaluator evaluator,
-        RolapLevel rolapLevel)
+        RolapLevel... levels)
     {
         this.sqlQuery = sqlQuery;
-        this.rolapLevel = rolapLevel;
+        this.levels = levels;
         this.evaluator = evaluator;
         this.dialect = sqlQuery.getDialect();
         this.aggStar = aggStar;

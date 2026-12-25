@@ -118,7 +118,7 @@ public class UdfResolver implements Resolver {
      * Adapter which converts a {@link UserDefinedFunction} into a
      * {@link FunDef}.
      */
-    private class UdfFunDef extends FunDefBase {
+    class UdfFunDef extends FunDefBase {
         private Type returnType;
 
         public UdfFunDef(int[] parameterCategories, Type returnType) {

@@ -85,7 +85,7 @@ public class RolapNativeFilter extends RolapNativeSet {
 
     public void addConstraint( SqlQuery sqlQuery, RolapCube baseCube, AggStar aggStar ) {
       // Use aggregate table to generate filter condition
-      RolapNativeSql sql = new RolapNativeSql( sqlQuery, aggStar, getEvaluator(), args[0].getLevel() );
+      RolapNativeSql sql = new RolapNativeSql( sqlQuery, aggStar, getEvaluator(), levels( args ) );
       String filterSql = sql.generateFilterCondition( filterExpr );
       if ( filterSql != null ) {
         // A condition on no measure aggregates nothing, so it belongs in WHERE. HSQLDB (the
@@ -207,7 +207,7 @@ public class RolapNativeFilter extends RolapNativeSet {
     // or not the filter condition can be created. The filter
     // condition could change to use an aggregate table later in evaluation
     SqlQuery sqlQuery = SqlQuery.newQuery( ds, "NativeFilter" );
-    RolapNativeSql sql = new RolapNativeSql( sqlQuery, null, evaluator, cjArgs[0].getLevel() );
+    RolapNativeSql sql = new RolapNativeSql( sqlQuery, null, evaluator, levels( cjArgs ) );
     final Exp filterExpr = args[1];
     String filterExprStr = sql.generateFilterCondition( filterExpr );
     if ( filterExprStr == null ) {
@@ -316,6 +316,13 @@ public class RolapNativeFilter extends RolapNativeSet {
   private static boolean isConstantOrMeasure( Exp exp ) {
     return exp instanceof Literal || isMeasure( exp );
   }
-}
 
+  private static RolapLevel[] levels( CrossJoinArg[] args ) {
+    RolapLevel[] levels = new RolapLevel[args.length];
+    for ( int i = 0; i < args.length; i++ ) {
+      levels[i] = args[i].getLevel();
+    }
+    return levels;
+  }
+}
 // End RolapNativeFilter.java
