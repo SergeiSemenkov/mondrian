@@ -146,16 +146,7 @@ public class AggregatedSetMember extends RolapCalculatedMember {
                 continue;
             }
             final RolapEvaluator rolapEvaluator = (RolapEvaluator) evaluator;
-            final int savepoint = evaluator.savepoint();
-            final TupleList list;
-            try {
-                // As when the member itself is evaluated.
-                evaluator.setContext(member.getHierarchy().getDefaultMember());
-                list = ((ListCalc) rolapEvaluator.root.getCompiled(
-                    set, false, ResultStyle.LIST)).evaluateList(evaluator);
-            } finally {
-                evaluator.restore(savepoint);
-            }
+            final TupleList list = evaluateSet(rolapEvaluator, member, set);
             if (list.isEmpty()) {
                 return own;
             }
@@ -166,6 +157,66 @@ public class AggregatedSetMember extends RolapCalculatedMember {
             }
         }
         return own;
+    }
+
+    /**
+     * What is left of a query's <code>[Time].[x] AS Aggregate(set)</code> for a
+     * measure whose cube has not every dimension of the set, for ValidMeasure:
+     * the set without those dimensions, as members to put into the context.
+     * Kept whole, the member aggregated the measure over tuples the measure
+     * has no value at.
+     *
+     * @param evaluator Evaluation context, with the member in it
+     * @param member Context member
+     * @param unrelated Dimensions the measure's cube does not have
+     * @return the members, none if the whole set is unrelated; null if the
+     *     member is no such aggregate, or all of its set is related
+     */
+    public static List<Member> relatedMembers(
+        Evaluator evaluator, Member member, Set<Dimension> unrelated)
+    {
+        final Exp set = aggregatedSet(member);
+        if (set == null || !(evaluator instanceof RolapEvaluator)) {
+            return null;
+        }
+        boolean found = false;
+        for (Dimension dimension : unrelated) {
+            if (set.getType().usesDimension(dimension, false)) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            return null;
+        }
+        final TupleList list = evaluateSet((RolapEvaluator) evaluator, member, set);
+        if (list.isEmpty()) {
+            return null;
+        }
+        final List<? extends Member> tuple = list.size() == 1
+            ? list.get(0)
+            : Arrays.asList(group((RolapEvaluator) evaluator, list).members);
+        final List<Member> related = new ArrayList<Member>();
+        for (Member m : tuple) {
+            if (!unrelated.contains(m.getDimension())) {
+                related.add(m);
+            }
+        }
+        return related;
+    }
+
+    /** The set of a query member that aggregates it, as when the member itself is evaluated. */
+    private static TupleList evaluateSet(
+        RolapEvaluator evaluator, Member member, Exp set)
+    {
+        final int savepoint = evaluator.savepoint();
+        try {
+            evaluator.setContext(member.getHierarchy().getDefaultMember());
+            return ((ListCalc) evaluator.root.getCompiled(
+                set, false, ResultStyle.LIST)).evaluateList(evaluator);
+        } finally {
+            evaluator.restore(savepoint);
+        }
     }
 
     /** Whether a query member that aggregates a set is in the context. */

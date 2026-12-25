@@ -2676,7 +2676,7 @@ public class Query extends QueryPart {
         } else if (funName.equals("-")) {
             addSetExpressionToSubcubePredicates(
                 baseCube, listOfSubcubeSets, funCall.getArg(0), !negated);
-        } else if (funName.equalsIgnoreCase("Head")) {
+        } else if (funName.equalsIgnoreCase("Head") && funCall.getArgCount() <= 2) {
             if (funCall.getArgCount() < 1 || funCall.getArgCount() > 2) {
                 throw new UnsupportedOperationException(
                     "Head in subcube must have 1 or 2 args: " + funCall);

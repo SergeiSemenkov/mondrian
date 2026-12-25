@@ -199,7 +199,9 @@ public class RolapNativeTopCount extends RolapNativeSet {
         } else {
             return null;
         }
-        if (args.length < 2 || args.length > 3) {
+        // With a fourth argument, TIES, one more than the limit: the function
+        // compares it with the last one within.
+        if (args.length < 2 || args.length > 4) {
             return null;
         }
 
@@ -231,6 +233,9 @@ public class RolapNativeTopCount extends RolapNativeSet {
             return null;
         }
         int count = ((Literal) args[1]).getIntValue();
+        if (args.length == 4) {
+            count++;
+        }
 
         // extract "order by" expression
         SchemaReader schemaReader = evaluator.getSchemaReader();
@@ -245,7 +250,7 @@ public class RolapNativeTopCount extends RolapNativeSet {
             new RolapNativeSql(
                 sqlQuery, null, evaluator);
         Exp orderByExpr = null;
-        if (args.length == 3) {
+        if (args.length >= 3) {
             orderByExpr = args[2];
             String orderBySQL = sql.generateTopCountOrderBy(args[2]);
             if (orderBySQL == null) {

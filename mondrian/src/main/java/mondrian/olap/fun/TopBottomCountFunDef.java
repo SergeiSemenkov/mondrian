@@ -26,13 +26,16 @@ import mondrian.olap.Evaluator;
 import mondrian.olap.Exp;
 import mondrian.olap.FunDef;
 import mondrian.olap.Hierarchy;
+import mondrian.olap.Literal;
 import mondrian.olap.Member;
 import mondrian.olap.NativeEvaluator;
 import mondrian.olap.SchemaReader;
 import mondrian.olap.fun.sort.Sorter;
 
 import java.util.AbstractList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import static mondrian.olap.fun.sort.Sorter.partiallySortTuples;
 
@@ -43,14 +46,21 @@ import static mondrian.olap.fun.sort.Sorter.partiallySortTuples;
  * @since Mar 23, 2006
  */
 class TopBottomCountFunDef extends FunDefBase {
+  /** Also what equals the last one: DAX's TOPN (engine .142). */
+  private static final String TIES = "TIES";
+
   boolean top;
 
   static final MultiResolver TopCountResolver =
     new MultiResolver(
       "TopCount",
-      "TopCount(<Set>, <Count>[, <Numeric Expression>])",
+      "TopCount(<Set>, <Count>[, <Numeric Expression>[, TIES]])",
       "Returns a specified number of items from the top of a set, optionally ordering the set first.",
-      new String[] { "fxxnn", "fxxn" } ) {
+      new String[] { "fxxnn", "fxxn", "fxxnny" } ) {
+      public String[] getReservedWords() {
+        return new String[] { TIES };
+      }
+
       protected FunDef createFunDef( Exp[] args, FunDef dummyFunDef ) {
         return new TopBottomCountFunDef( dummyFunDef, true );
       }
@@ -59,9 +69,13 @@ class TopBottomCountFunDef extends FunDefBase {
   static final MultiResolver BottomCountResolver =
     new MultiResolver(
       "BottomCount",
-      "BottomCount(<Set>, <Count>[, <Numeric Expression>])",
+      "BottomCount(<Set>, <Count>[, <Numeric Expression>[, TIES]])",
       "Returns a specified number of items from the bottom of a set, optionally ordering the set first.",
-      new String[] { "fxxnn", "fxxn" } ) {
+      new String[] { "fxxnn", "fxxn", "fxxnny" } ) {
+      public String[] getReservedWords() {
+        return new String[] { TIES };
+      }
+
       protected FunDef createFunDef( Exp[] args, FunDef dummyFunDef ) {
         return new TopBottomCountFunDef( dummyFunDef, false );
       }
@@ -85,6 +99,10 @@ class TopBottomCountFunDef extends FunDefBase {
         ? compiler.compileScalar( call.getArg( 2 ), true )
         : null;
     final int arity = call.getType().getArity();
+    final boolean ties = call.getArgCount() > 3;
+    if ( ties && !TIES.equalsIgnoreCase( String.valueOf( ( (Literal) call.getArg( 3 ) ).getValue() ) ) ) {
+      throw newEvalException( call.getFunDef(), "Allowed values are: {" + TIES + "}" );
+    }
     return new AbstractListCalc(
       call,
       new Calc[] { listCalc, integerCalc, orderCalc } ) {
@@ -96,8 +114,20 @@ class TopBottomCountFunDef extends FunDefBase {
           schemaReader.getNativeSetEvaluator(
             call.getFunDef(), call.getArgs(), evaluator, this );
         if ( nativeEvaluator != null ) {
-          return
+          final TupleList nativeList =
             (TupleList) nativeEvaluator.execute( ResultStyle.LIST );
+          if ( !ties ) {
+            return nativeList;
+          }
+          // SQL was asked for one more than the limit. Only where that one
+          // equals the last does the set have to be read, for the others.
+          final int limit = integerCalc.evaluateInteger( evaluator );
+          if ( nativeList.size() <= limit ) {
+            return nativeList;
+          }
+          if ( limit <= 0 || !tiedAfter( evaluator, nativeList, limit ) ) {
+            return nativeList.subList( 0, Math.max( limit, 0 ) ).cloneList( -1 );
+          }
         }
 
         int n = integerCalc.evaluateInteger( evaluator );
@@ -122,9 +152,46 @@ class TopBottomCountFunDef extends FunDefBase {
           }
         }
 
+        if ( ties && n < list.size() ) {
+          return withTies( evaluator, list, n );
+        }
         return partiallySortList(
           evaluator, list, hasHighCardDimension( list ),
           Math.min( n, list.size() ) );
+      }
+
+      /** Whether the tuple after the limit has the value of the last one within it. */
+      private boolean tiedAfter( Evaluator evaluator, TupleList sorted, int n ) {
+        // All of them, so that one statement loads what the result shows.
+        final Calc[] keys = { orderCalc };
+        Object[] last = null;
+        Object[] next = null;
+        for ( int i = 0; i <= n; i++ ) {
+          last = next;
+          next = Ties.values( evaluator, sorted.get( i ), keys );
+        }
+        return Ties.equal( last, next );
+      }
+
+      private TupleList withTies( Evaluator evaluator, TupleList list, int n ) {
+        // Sorting may reorder the list, or leave it: keep it as it was.
+        final TupleList all = list.cloneList( -1 );
+        final TupleList sorted =
+          partiallySortList( evaluator, list, hasHighCardDimension( list ), n + 1 );
+        final TupleList result = sorted.subList( 0, n ).cloneList( -1 );
+        if ( !tiedAfter( evaluator, sorted, n ) ) {
+          return result;
+        }
+        final Calc[] keys = { orderCalc };
+        final Object[] last = Ties.values( evaluator, sorted.get( n ), keys );
+        final Set<List<Member>> kept = new HashSet<List<Member>>( result );
+        for ( List<Member> tuple : all ) {
+          if ( !kept.contains( tuple )
+            && Ties.equal( last, Ties.values( evaluator, tuple, keys ) ) ) {
+            result.add( tuple );
+          }
+        }
+        return result;
       }
 
       private TupleList partiallySortList(

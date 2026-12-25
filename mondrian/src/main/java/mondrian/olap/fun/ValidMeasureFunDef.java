@@ -128,7 +128,9 @@ public class ValidMeasureFunDef extends FunDefBase
             // context since calculated members defined on a non joining
             // dimension might have been pulled to default member
             List<Member> calculatedMembers =
-                getCalculatedMembersFromContext(evaluator);
+                getCalculatedMembersFromContext(
+                    evaluator, baseCube.nonJoiningDimensions(virtualCube),
+                    memberList);
 
             evaluator.setContext(validMeasureMembers);
             evaluator.setContext(calculatedMembers);
@@ -154,7 +156,9 @@ public class ValidMeasureFunDef extends FunDefBase
         }
 
         private List<Member> getCalculatedMembersFromContext(
-            Evaluator evaluator)
+            Evaluator evaluator,
+            Set<Dimension> unrelated,
+            List<Member> memberList)
         {
             Member[] currentMembers = evaluator.getMembers();
             List<Member> calculatedMembers = new ArrayList<Member>();
@@ -164,10 +168,33 @@ public class ValidMeasureFunDef extends FunDefBase
                 if (currentMember.isCalculated()
                     && !(currentMember instanceof AggregatedSetMember))
                 {
-                    calculatedMembers.add(currentMember);
+                    // A query's own Aggregate(set) neither (engine .142): only
+                    // the dimensions of the set that the measure has count.
+                    final List<Member> related =
+                        AggregatedSetMember.relatedMembers(
+                            evaluator, currentMember, unrelated);
+                    if (related == null) {
+                        calculatedMembers.add(currentMember);
+                        continue;
+                    }
+                    for (Member member : related) {
+                        if (!namesHierarchy(memberList, member.getHierarchy())) {
+                            calculatedMembers.add(member);
+                        }
+                    }
                 }
             }
             return calculatedMembers;
+        }
+
+        /** Whether ValidMeasure's own tuple says where a hierarchy is. */
+        private boolean namesHierarchy(List<Member> members, Hierarchy hierarchy) {
+            for (Member member : members) {
+                if (member.getHierarchy().equals(hierarchy)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         public Calc[] getCalcs() {
