@@ -58,8 +58,12 @@ class Ties {
     }
 
     static boolean isBlank(Object value) {
+        // DoubleNull: a formula whose cells are not loaded yet returns it, not
+        // "not ready", and every row was a tie in the loading pass.
         return value == null || value == Util.nullValue
-            || value == RolapUtil.sqlNullValue;
+            || value == RolapUtil.sqlNullValue
+            || value instanceof Double
+            && ((Double) value).doubleValue() == FunUtil.DoubleNull;
     }
 
     /**

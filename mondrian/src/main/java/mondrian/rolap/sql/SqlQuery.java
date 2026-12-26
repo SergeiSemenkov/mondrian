@@ -710,7 +710,8 @@ public class SqlQuery {
      * @param prefix Prefix for each line
      */
     public void toBuffer(StringBuilder buf, String prefix) {
-        final String first = distinct ? "select distinct " : "select ";
+        final String first =
+            distinct || isGroupRepeated() ? "select distinct " : "select ";
         select.toBuffer(buf, generateFormattedSql, prefix, first, ", ", "", "");
         groupingFunctionsToBuffer(buf, prefix);
         from.toBuffer(
@@ -736,6 +737,43 @@ public class SqlQuery {
             buf, generateFormattedSql, prefix, " order by ", ", ", "", "");
         rowLimit.toBuffer(
                 buf, generateFormattedSql, prefix, " ", ", ", "", "");
+    }
+
+    /**
+     * Whether the database may return a group more than once. HSQLDB 2.3.2,
+     * which holds the bundled FoodMart, does so for a join grouped by an
+     * indexed column when nothing is aggregated: 1677 rows for 1396 customers.
+     * The versions that do not (2.3.4 and later) take minutes for some of our
+     * statements. DISTINCT gives each group once, at no cost there.
+     */
+    private boolean isGroupRepeated() {
+        if (dialect.getDatabaseProduct() != Dialect.DatabaseProduct.HSQLDB
+            || groupBy.isEmpty() || !groupingSets.isEmpty()
+            || !having.isEmpty())
+        {
+            return false;
+        }
+        for (String expression : select) {
+            if (!isOfGroups(expression.replaceAll(" as \"[^\"]*\"$", ""))) {
+                return false;
+            }
+        }
+        for (String expression : orderBy) {
+            if (!isOfGroups(expression)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Whether an expression reads the grouped expressions only, and no aggregate. */
+    private boolean isOfGroups(String expression) {
+        String rest = expression;
+        for (String group : groupBy) {
+            rest = rest.replace(group, "");
+        }
+        return rest.length() < expression.length()
+            && rest.indexOf('"') < 0 && rest.indexOf('(') < 0;
     }
 
     private void groupingFunctionsToBuffer(StringBuilder buf, String prefix) {

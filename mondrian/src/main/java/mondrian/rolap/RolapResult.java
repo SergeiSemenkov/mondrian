@@ -481,6 +481,10 @@ public class RolapResult extends ResultBase {
         }
         // Still compound? One tuple repeated -- WHERE {[Gender].[F], [Gender].[F]} -- is not: its
         // members are in the evaluator's context now, as for a slicer of that tuple alone.
+        if ( tupleList.size() == 1 ) {
+          // What the set is now, whatever an earlier pass has put into the context.
+          evaluator.setContext( tupleList.get( 0 ) );
+        }
         if ( tupleList.size() > 1 ) {
           tupleList = AggregateFunDef.AggregateCalc.optimizeTupleList( evaluator, tupleList, false );
           evaluator.setSlicerTuples( tupleList );
@@ -947,6 +951,11 @@ public class RolapResult extends ResultBase {
     evaluator.setCellReader( batchingReader );
     while ( true ) {
       axisMembers.clearAxisCount();
+      if ( axisMembers.isSlicer ) {
+        // The members of this pass only. Those of a pass that ran before the cells were loaded may
+        // not be in the set at all, and one of them stayed in the context.
+        axisMembers.clearMembers();
+      }
       final int savepoint = evaluator.savepoint();
       try {
         evalLoad( nonAllMembers, nonAllMembers.size() - 1, evaluator, axis, calc, axisMembers );
@@ -1384,7 +1393,9 @@ public class RolapResult extends ResultBase {
         }
 
         if ( o != RolapUtil.valueNotReadyException ) {
-          ci.value = o;
+          // The key of a member whose key is NULL is no text "#null": Power BI sent that text back
+          // as the slicer's selection, which matched nothing.
+          ci.value = o == RolapUtil.sqlNullValue ? Util.nullValue : o;
         }
       }
     } else {
