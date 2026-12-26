@@ -171,7 +171,9 @@ public abstract class XmlaServlet
             request.getHeader("X-Forwarded-For"),
             request.getHeader("X-Real-IP"),
             request.getHeader("User-Agent"));
-        try {
+        try (mondrian.server.ClientRequest clientRequest =
+                mondrian.server.ClientRequest.open("xmla", request.getHeader("User-Agent")))
+        {
             doPostInternal(request, response);
         } finally {
             mondrian.trace.ClientAddress.clearOrigin();

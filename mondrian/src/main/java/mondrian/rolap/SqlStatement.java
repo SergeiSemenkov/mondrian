@@ -89,6 +89,8 @@ public class SqlStatement {
   public int rowCount;
   private long startTimeMillis;
   /** Execute time until the first row, for the workload record; -1 until it executed. */
+  /** The client's request the statement runs for, when its record is wanted (engine .143). */
+  private mondrian.server.ClientRequest clientRequest;
   private long executeMillisForWorkload = -1;
   /** Why the statement failed, for the workload record; null when it did not. */
   private Throwable failure;
@@ -143,6 +145,10 @@ public class SqlStatement {
     state = State.ACTIVE;
     Counters.SQL_STATEMENT_EXECUTE_COUNT.incrementAndGet();
     Counters.SQL_STATEMENT_EXECUTING_IDS.add( id );
+    clientRequest = locus.execution.getClientRequest();
+    if ( clientRequest != null ) {
+      clientRequest.sqlStarted();
+    }
     String status = "failed";
     Statement statement = null;
     try {
@@ -384,6 +390,10 @@ public class SqlStatement {
       locus, String.valueOf( getPurpose() ), id, sql,
       startTimeMillis == 0 ? System.currentTimeMillis() : startTimeMillis,
       executeMillisForWorkload, totalMs, rowCount, failure != null ? failure : closeFailure );
+    if ( clientRequest != null ) {
+      clientRequest.sqlFinished( locus.execution.getClientQueryId(), totalMs );
+      clientRequest = null;
+    }
   }
 
   String formatTimingStatus( long totalMs, int rowCount ) {

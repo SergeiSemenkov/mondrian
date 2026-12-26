@@ -183,10 +183,21 @@ class ExtractFunDef extends FunDefBase {
             return new DistinctFunDef.CalcImpl(call, listCalc);
         }
         final int[] extractedOrdinals = toIntArray(extractedOrdinalList);
+        final boolean nonEmpty =
+            mondrian.olap.type.TypeUtil.isWithin(arg.getType(), call.getType());
         return new AbstractListCalc(call, new Calc[]{listCalc}) {
             public TupleList evaluateList(Evaluator evaluator) {
                 TupleList result = TupleCollections.createList(outArity);
-                TupleList list = listCalc.evaluateList(evaluator);
+                TupleList list;
+                final int savepoint = evaluator.savepoint();
+                try {
+                    if (!nonEmpty) {
+                        evaluator.setNonEmpty(false);
+                    }
+                    list = listCalc.evaluateList(evaluator);
+                } finally {
+                    evaluator.restore(savepoint);
+                }
                 Set<List<Member>> emittedTuples = new HashSet<List<Member>>();
                 for (List<Member> members : list.project(extractedOrdinals)) {
                     if (emittedTuples.add(members)) {

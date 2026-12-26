@@ -45,6 +45,8 @@ class ExistsFunDef extends FunDefBase
     public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler) {
         final ListCalc listCalc1 = compiler.compileList(call.getArg(0));
         final ListCalc listCalc2 = compiler.compileList(call.getArg(1));
+        final boolean rightNonEmpty = mondrian.olap.type.TypeUtil.isWithin(
+            call.getArg(1).getType(), call.getArg(0).getType());
 
         return new AbstractListCalc(call, new Calc[] {listCalc1, listCalc2}) {
             // Sibling attribute hierarchies of one dimension, read once per query.
@@ -55,7 +57,16 @@ class ExistsFunDef extends FunDefBase
                 if (leftTuples.isEmpty()) {
                     return TupleCollections.emptyList(leftTuples.getArity());
                 }
-                TupleList rightTuples = listCalc2.evaluateList(evaluator);
+                TupleList rightTuples;
+                final int savepoint = evaluator.savepoint();
+                try {
+                    if (!rightNonEmpty) {
+                        evaluator.setNonEmpty(false);
+                    }
+                    rightTuples = listCalc2.evaluateList(evaluator);
+                } finally {
+                    evaluator.restore(savepoint);
+                }
                 if (rightTuples.isEmpty()) {
                     return TupleCollections.emptyList(leftTuples.getArity());
                 }

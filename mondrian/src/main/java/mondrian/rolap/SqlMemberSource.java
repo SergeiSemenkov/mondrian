@@ -849,6 +849,11 @@ RME is this right
         RolapUtil.constraintBitkeyForLimitedMembers(
             evaluator, members, cube, levelBitKey);
 
+        if (evaluator instanceof RolapEvaluator) {
+            SqlConstraintUtils.addSlicerTupleColumns(
+                (RolapEvaluator) evaluator, cube, levelBitKey);
+        }
+
         // find the aggstar using the masks
         return AggregationManager.findAgg(
             star, levelBitKey, measureBitKey, new boolean[] {false});

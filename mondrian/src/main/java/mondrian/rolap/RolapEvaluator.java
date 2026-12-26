@@ -582,6 +582,15 @@ public class RolapEvaluator implements Evaluator {
   }
 
   /**
+   * Whether a hierarchy stands where a slicer of several tuples has put it, or is being evaluated for that.
+   */
+  final boolean isAtCompoundSlicer( Hierarchy hierarchy ) {
+    return getContext( hierarchy ) instanceof RolapResult.CompoundSlicerRolapMember
+        || ( getExpanding() instanceof RolapResult.CompoundSlicerRolapMember
+            && getExpanding().getHierarchy().equals( hierarchy ) );
+  }
+
+  /**
    * Returns an optimized list of tuples related to the slicer based on the current evaluator. This function removes
    * overridden compound slicer members from the tuple list.
    *
@@ -605,10 +614,9 @@ public class RolapEvaluator implements Evaluator {
     for ( int i = 0; i < slicerTuples.get( 0 ).size(); i++ ) {
       Hierarchy h = slicerTuples.get( 0 ).get( i ).getHierarchy();
       // check to see if the current member is overridden
-      // and not expanding.
-      if ( !( getContext( h ) instanceof RolapResult.CompoundSlicerRolapMember ) && ( getExpanding() != null
-          && ( !getExpanding().getHierarchy().equals( h )
-              || !( getExpanding() instanceof RolapResult.CompoundSlicerRolapMember ) ) ) ) {
+      // and not expanding. (Until .143 nothing was overridden unless some calculation was being expanded: a set
+      // on an axis evaluated at a hierarchy's default member still had the slicer's tuples in its SQL.)
+      if ( !isAtCompoundSlicer( h ) ) {
         toRemove++;
         removeMember[i] = true;
       }

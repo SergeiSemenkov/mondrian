@@ -512,6 +512,17 @@ public class TypeUtil {
     }
 
     /**
+     * Whether every hierarchy of a set inside another set's expression is in that set's own tuples
+     * (engine .143). Only then may NON EMPTY be applied to the inner set already: an inner tuple can
+     * be empty where the row, which does not have all of its members, is not.
+     */
+    public static boolean isWithin(Type inner, Type outer) {
+        final List<Hierarchy> hierarchies = getHierarchies(inner);
+        return !hierarchies.isEmpty() && !hierarchies.contains(null)
+            && getHierarchies(outer).containsAll(hierarchies);
+    }
+
+    /**
      * Returns the hierarchies in a set, member, or tuple type.
      *
      * @param type Type

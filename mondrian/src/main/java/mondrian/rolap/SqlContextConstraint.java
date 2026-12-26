@@ -330,13 +330,8 @@ public class SqlContextConstraint
         cacheKey.add(getClass());
         cacheKey.add(strict);
 
-        List<Member> members = new ArrayList<Member>();
+        List<Member> members = new ArrayList<Member>(Arrays.asList(evaluator.getMembers()));
         List<Member> expandedMembers = new ArrayList<Member>();
-
-        members.addAll(
-            Arrays.asList(
-                SqlConstraintUtils.expandMultiPositionSlicerMembers(
-                    evaluator.getMembers(), evaluator)));
 
         // Now we'll need to expand the aggregated members
         expandedMembers.addAll(
@@ -344,7 +339,9 @@ public class SqlContextConstraint
                 members,
                 evaluator).getMembers());
         cacheKey.add(expandedMembers);
-        cacheKey.add(evaluator.getSlicerTuples());
+        // The slicer's tuples as far as the context is still at them. A member in their place is in the list
+        // above: at F, at M and at All under a slicer of F and M are three different statements.
+        cacheKey.add(evaluator.getOptimizedSlicerTuples(null));
 
         // Add restrictions imposed by Role based access filtering
         Map<Level, List<RolapMember>> roleMembers =

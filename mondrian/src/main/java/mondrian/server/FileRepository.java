@@ -113,7 +113,8 @@ public class FileRepository implements Repository {
 
     }
 
-    protected void clearServerInfo(){
+    /** Forgets the catalog list; the next request reads it again. */
+    public void clearServerInfo(){
         synchronized (SERVER_INFO_LOCK) {
             serverInfo = null;
         }

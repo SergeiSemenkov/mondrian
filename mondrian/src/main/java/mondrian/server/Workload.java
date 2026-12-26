@@ -49,6 +49,25 @@ public final class Workload {
     }
   }
 
+  /** As {@link #active()}, when that listener wants queries too (engine .143). */
+  public static WorkloadListener activeForQueries() {
+    final WorkloadListener l = active();
+    try {
+      return l != null && l.wantsQueries() ? l : null;
+    } catch ( Throwable t ) {
+      logOnce( t );
+      return null;
+    }
+  }
+
+  static void emit( WorkloadListener listener, mondrian.spi.QueryRecord record ) {
+    try {
+      listener.queryFinished( record );
+    } catch ( Throwable t ) {
+      logOnce( t );
+    }
+  }
+
   /** Passes a record to the listener; what the listener throws is logged once and dropped. */
   public static void emit( WorkloadListener listener, WorkloadRecord record ) {
     try {

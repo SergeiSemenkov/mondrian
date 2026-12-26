@@ -278,13 +278,25 @@ public class Session
     }
 
     static void shutdownCacheManager(Session session) {
-        if(session != null && session.segmentCacheManager != null) {
-            // Send a shutdown command and wait for it to return.
-            session.segmentCacheManager.shutdown();
-            // Now we can cleanup.
-            for (SegmentCacheWorker worker : session.segmentCacheManager.segmentCacheWorkers) {
-                worker.shutdown();
+        if (session == null) {
+            return;
+        }
+        final SegmentCacheManager manager;
+        synchronized (session) {
+            manager = session.segmentCacheManager;
+            // Only once: every server that is shut down goes over all sessions, and a manager
+            // refuses a second shutdown. The field stays: without it a query still running
+            // would create a new manager, which nothing would ever shut down.
+            if (manager == null || session.segmentCacheManagerShutDown) {
+                return;
             }
+            session.segmentCacheManagerShutDown = true;
+        }
+        // Send a shutdown command and wait for it to return.
+        manager.shutdown();
+        // Now we can cleanup.
+        for (SegmentCacheWorker worker : manager.segmentCacheWorkers) {
+            worker.shutdown();
         }
     }
 
@@ -303,6 +315,7 @@ public class Session
     }
 
     private volatile SegmentCacheManager segmentCacheManager = null;
+    private boolean segmentCacheManagerShutDown = false; // under the session's lock
 
     /**
      * The session's segment cache manager, created on first use. Engine .129: created under the

@@ -279,6 +279,11 @@ public class SegmentBuilder {
                             // Best we can say is "we must have asked for the
                             // values that came back".
                             axis.lostPredicate = true;
+                            // The next segment meets what is left, not the
+                            // first one's values: with three segments the
+                            // result claimed values the second did not have,
+                            // and their cells lacked its part.
+                            axis.requestedValues = filteredValues;
                         }
                     }
                 }

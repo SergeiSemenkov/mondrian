@@ -769,6 +769,9 @@ public class RolapResult extends ResultBase {
       execution.setCellCacheHitCount( batchingReader.getHitCount() );
       execution.setCellCacheMissCount( batchingReader.getMissCount() );
       execution.setCellCachePendingCount( batchingReader.getPendingCount() );
+      if ( execution.getClientRequest() != null ) {
+        execution.setUsedSegments( batchingReader.getUsedSegments() );
+      }
       return false;
     }
   }

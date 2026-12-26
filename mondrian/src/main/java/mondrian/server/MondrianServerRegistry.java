@@ -43,10 +43,66 @@ public class MondrianServerRegistry {
     final LockBox lockBox = new LockBox();
 
     /**
-     * The one and only one server that does not have a repository.
+     * The server without a catalog list, for connections made where there is no
+     * common server (programs that embed the engine, tests). Created when it is
+     * first asked for, so that a web application has only its common one.
      */
-    final MondrianServer staticServer =
-        createWithRepository(null, null);
+    private MondrianServer staticServer;
+
+    /** See {@link #createCommon}. */
+    private volatile MondrianServer commonServer;
+
+    private synchronized MondrianServer staticServer() {
+        if (staticServer == null) {
+            final CatalogLocator locator = new IdentityCatalogLocator();
+            staticServer =
+                new MondrianServerImpl(this, new ImplicitRepository(), locator);
+        }
+        return staticServer;
+    }
+
+    synchronized boolean isStatic(MondrianServer server) {
+        return server == staticServer;
+    }
+
+    /**
+     * Creates the server that reads the catalog list and makes it the common one
+     * (engine .143): connections that name no server, which is how MCP and REST
+     * open theirs, and the schemas' internal connections use it too, so that XML/A,
+     * MCP and REST have one cell cache. The first one created is the common one,
+     * until it is shut down; a further one is only its creator's.
+     */
+    public synchronized MondrianServer createCommon(
+        RepositoryContentFinder contentFinder,
+        CatalogLocator catalogLocator)
+    {
+        final MondrianServer server =
+            createWithRepository(contentFinder, catalogLocator);
+        if (contentFinder == null) {
+            return server;
+        }
+        if (commonServer == null) {
+            if (staticServer != null) {
+                logger.info(
+                    "A server without a catalog list was already in use when the"
+                    + " common server was created");
+            }
+            commonServer = server;
+        } else {
+            logger.warn(
+                "There is a common server already (id=" + commonServer.getId()
+                + "); the server with id=" + server.getId()
+                + " has caches of its own");
+        }
+        return server;
+    }
+
+    /** Called when a server is shut down. */
+    synchronized void onShutdown(MondrianServer server) {
+        if (commonServer == server) {
+            commonServer = null;
+        }
+    }
 
     /**
      * Looks up a server with a given id. If the id is null, returns the
@@ -65,7 +121,8 @@ public class MondrianServerRegistry {
             }
             return (MondrianServer) entry.getValue();
         } else {
-            return staticServer;
+            final MondrianServer common = commonServer;
+            return common != null ? common : staticServer();
         }
     }
 
@@ -137,15 +194,9 @@ public class MondrianServerRegistry {
         }
         final Repository repository;
         if (contentFinder == null) {
-            // NOTE: registry.staticServer is initialized by calling this
-            // method; this is the only time that it is null.
-            if (staticServer != null) {
-                return staticServer;
-            }
-            repository = new ImplicitRepository();
-        } else {
-            repository = new FileRepository(contentFinder, catalogLocator);
+            return staticServer();
         }
+        repository = new FileRepository(contentFinder, catalogLocator);
         return new MondrianServerImpl(this, repository, catalogLocator);
     }
 }

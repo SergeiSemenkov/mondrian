@@ -2329,7 +2329,8 @@ public class Util extends XOMUtil {
         E e1 = it1.next();
         E e2 = it2.next();
         for (;;) {
-            final int compare = e1.compareTo(e2);
+            // ROLAP_COMPARATOR also takes the value of a null key.
+            final int compare = RolapUtil.ROLAP_COMPARATOR.compare(e1, e2);
             if (compare == 0) {
                 result[i++] = e1;
                 if (!it1.hasNext() || !it2.hasNext()) {
@@ -2337,7 +2338,9 @@ public class Util extends XOMUtil {
                 }
                 e1 = it1.next();
                 e2 = it2.next();
-            } else if (compare == 1) {
+            } else if (compare > 0) {
+                // Not "== 1": texts compare as 8 or 32 too, and the values they
+                // had in common got lost (up to engine .142).
                 if (!it2.hasNext()) {
                     break;
                 }

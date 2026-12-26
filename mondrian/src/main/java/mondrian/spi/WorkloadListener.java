@@ -37,6 +37,21 @@ public interface WorkloadListener {
 
   /** One SQL statement, finished (or failed). */
   void statementFinished( WorkloadRecord record );
+
+  /**
+   * Whether {@link #queryFinished} is wanted too (engine .143). False by default: a listener from
+   * before costs the engine nothing more.
+   */
+  default boolean wantsQueries() {
+    return false;
+  }
+
+  /**
+   * One query a client sent (engine .143), when its request is answered and its last SQL statement
+   * has ended. Same rules as {@link #statementFinished}.
+   */
+  default void queryFinished( QueryRecord record ) {
+  }
 }
 
 // End WorkloadListener.java

@@ -38,62 +38,64 @@ public class ExecutionMetrics {
 
     public static void updateMetrics() {
 
-        for(MondrianServer mondrianServer: MondrianServerImpl.getServers()) {
-            List<Statement> statements = mondrianServer.getStatements(null);
+        // All servers' statements together: one server at a time, each cleared the counts of the one before.
+        final List<Statement> statements = new java.util.ArrayList<>();
+        for (MondrianServer mondrianServer : MondrianServerImpl.getServers()) {
+            statements.addAll(mondrianServer.getStatements(null));
+        }
 
-            // Remove old metrics for all keys currently tracked in timeMap
-            for (List<String> key : timeMap.keySet()) {
-                String catalog = key.get(0);
-                String user = key.get(1);
-                String cube = key.get(2);
-                sumExecutionTime.remove(catalog, user, cube);
-                runningQueryCount.remove(catalog, user, cube);
-            }
+        // Remove old metrics for all keys currently tracked in timeMap
+        for (List<String> key : timeMap.keySet()) {
+            String catalog = key.get(0);
+            String user = key.get(1);
+            String cube = key.get(2);
+            sumExecutionTime.remove(catalog, user, cube);
+            runningQueryCount.remove(catalog, user, cube);
+        }
 
-            // Clear the maps so we can rebuild fresh data
-            timeMap.clear();
-            countMap.clear();
+        // Clear the maps so we can rebuild fresh data
+        timeMap.clear();
+        countMap.clear();
 
-            for (Statement statement : statements) {
-                Execution execution = statement.getCurrentExecution();
-                if (execution != null) {
+        for (Statement statement : statements) {
+            Execution execution = statement.getCurrentExecution();
+            if (execution != null && statement.getQuery() != null) {
 
-                    RolapConnection rolapConnection = statement.getMondrianConnection();
+                RolapConnection rolapConnection = statement.getMondrianConnection();
 
-                    String catalog = rolapConnection.getCatalogName();
-                    if (catalog == null) {
-                        catalog = "null";
-                    }
-
-                    String user = rolapConnection.getUserId();
-                    if (user == null) {
-                        user = "null";
-                    }
-
-                    String cube = statement.getQuery().getCube().getName();
-                    if (cube == null) {
-                        cube = "null";
-                    }
-
-                    long elapsedMillis = execution.getElapsedMillis();
-                    double elapsedSeconds = elapsedMillis / 1000.0;
-
-                    List<String> key = Arrays.asList(catalog, user, cube);
-
-                    timeMap.put(key, timeMap.getOrDefault(key, 0.0) + elapsedSeconds);
-                    countMap.put(key, countMap.getOrDefault(key, 0) + 1);
+                String catalog = rolapConnection.getCatalogName();
+                if (catalog == null) {
+                    catalog = "null";
                 }
-            }
 
-            // Now update Prometheus metrics with new data
-            for (List<String> key : timeMap.keySet()) {
-                String catalog = key.get(0);
-                String user = key.get(1);
-                String cube = key.get(2);
+                String user = rolapConnection.getUserId();
+                if (user == null) {
+                    user = "null";
+                }
 
-                sumExecutionTime.labels(catalog, user, cube).set(timeMap.get(key));
-                runningQueryCount.labels(catalog, user, cube).set(countMap.get(key));
+                String cube = statement.getQuery().getCube().getName();
+                if (cube == null) {
+                    cube = "null";
+                }
+
+                long elapsedMillis = execution.getElapsedMillis();
+                double elapsedSeconds = elapsedMillis / 1000.0;
+
+                List<String> key = Arrays.asList(catalog, user, cube);
+
+                timeMap.put(key, timeMap.getOrDefault(key, 0.0) + elapsedSeconds);
+                countMap.put(key, countMap.getOrDefault(key, 0) + 1);
             }
+        }
+
+        // Now update Prometheus metrics with new data
+        for (List<String> key : timeMap.keySet()) {
+            String catalog = key.get(0);
+            String user = key.get(1);
+            String cube = key.get(2);
+
+            sumExecutionTime.labels(catalog, user, cube).set(timeMap.get(key));
+            runningQueryCount.labels(catalog, user, cube).set(countMap.get(key));
         }
     }
 

@@ -298,6 +298,7 @@ public class RolapNativeTopCount extends RolapNativeSet {
             SetEvaluator sev =
                 new SetEvaluator(cjArgs, schemaReader, constraint);
             sev.setMaxRows(count);
+            sev.setKeepSetOrder(false);
             sev.setCompleteWithNullValues(!evaluator.isNonEmpty());
             return sev;
         } finally {

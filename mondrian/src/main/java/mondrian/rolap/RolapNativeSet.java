@@ -11,6 +11,7 @@
 */
 package mondrian.rolap;
 
+import mondrian.calc.TupleCollections;
 import mondrian.calc.ResultStyle;
 import mondrian.calc.TupleList;
 import mondrian.calc.impl.DelegatingTupleList;
@@ -47,6 +48,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -238,6 +240,7 @@ public abstract class RolapNativeSet extends RolapNative {
     private final TupleConstraint constraint;
     private int maxRows = 0;
     private boolean completeWithNullValues;
+    private boolean keepSetOrder = true;
 
     public SetEvaluator(
       CrossJoinArg[] args,
@@ -252,6 +255,11 @@ public abstract class RolapNativeSet extends RolapNative {
           new SchemaReaderWithMemberReaderCache( schemaReader );
       }
       this.constraint = constraint;
+    }
+
+    /** False where the SQL's own order is the result (TopCount). */
+    void setKeepSetOrder( boolean keepSetOrder ) {
+      this.keepSetOrder = keepSetOrder;
     }
 
     public void setCompleteWithNullValues( boolean completeWithNullValues ) {
@@ -376,6 +384,10 @@ public abstract class RolapNativeSet extends RolapNative {
             dataSource, null, new ArrayList<List<RolapMember>>() ) );
       }
 
+      if ( keepSetOrder ) {
+        result = inSetOrder( result );
+      }
+
       if ( !MondrianProperties.instance().DisableCaching.get() ) {
         if ( hasEnumTargets ) {
           if ( newPartialResult != null ) {
@@ -390,6 +402,74 @@ public abstract class RolapNativeSet extends RolapNative {
         }
       }
       return filterInaccessibleTuples( result );
+    }
+
+    /**
+     * The tuples in the order of the crossjoin, the first set slowest, each listed set in the order
+     * it was written (engine .143). The SQL sorts by the levels' own order: {[S], [M]} came back
+     * as M, S, and Head of it returned another member.
+     */
+    private TupleList inSetOrder( TupleList tuples ) {
+      final List<Map<Member, Integer>> ranks = new ArrayList<>();
+      int last = -1;
+      for ( int i = 0; i < args.length; i++ ) {
+        Map<Member, Integer> rank = null;
+        if ( args[ i ] instanceof MemberListCrossJoinArg
+          && !( (MemberListCrossJoinArg) args[ i ] ).isExclude()
+          && args[ i ].getMembers() != null && args[ i ].getMembers().size() > 1 ) {
+          rank = new HashMap<>();
+          for ( RolapMember member : args[ i ].getMembers() ) {
+            rank.putIfAbsent( member, rank.size() );
+          }
+          last = i;
+        }
+        ranks.add( rank );
+      }
+      if ( last < 0 || tuples.size() < 2 || isInSetOrder( tuples, ranks, last ) ) {
+        return tuples;
+      }
+      final TupleList ordered = TupleCollections.createList( args.length, tuples.size() );
+      addInSetOrder( new ArrayList<>( tuples ), ranks, 0, last, ordered );
+      return ordered;
+    }
+
+    private boolean isInSetOrder( TupleList tuples, List<Map<Member, Integer>> ranks, int last ) {
+      List<Member> before = null;
+      for ( List<Member> tuple : tuples ) {
+        for ( int i = 0; before != null && i <= last; i++ ) {
+          if ( !before.get( i ).equals( tuple.get( i ) ) ) {
+            if ( rank( ranks.get( i ), before.get( i ) ) > rank( ranks.get( i ), tuple.get( i ) ) ) {
+              return false;
+            }
+            break;
+          }
+        }
+        before = tuple;
+      }
+      return true;
+    }
+
+    /** One set after the other: a set that is not listed keeps the order its SQL gave it. */
+    private void addInSetOrder(
+      List<List<Member>> tuples, List<Map<Member, Integer>> ranks, int i, int last, TupleList ordered ) {
+      if ( i > last || tuples.size() == 1 ) {
+        ordered.addAll( tuples );
+        return;
+      }
+      final Map<Member, List<List<Member>>> groups = new LinkedHashMap<>();
+      for ( List<Member> tuple : tuples ) {
+        groups.computeIfAbsent( tuple.get( i ), k -> new ArrayList<>() ).add( tuple );
+      }
+      final List<Member> members = new ArrayList<>( groups.keySet() );
+      final Map<Member, Integer> rank = ranks.get( i );
+      members.sort( ( a, b ) -> Integer.compare( rank( rank, a ), rank( rank, b ) ) );
+      for ( Member member : members ) {
+        addInSetOrder( groups.get( member ), ranks, i + 1, last, ordered );
+      }
+    }
+
+    private int rank( Map<Member, Integer> rank, Member member ) {
+      return rank == null ? 0 : rank.getOrDefault( member, Integer.MAX_VALUE );
     }
 
     /**

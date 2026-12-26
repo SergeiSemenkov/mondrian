@@ -681,6 +681,36 @@ public class RolapConnection extends ConnectionBase {
   }
 
   private Result executeInternal( final Execution execution ) {
+    // The query's record (engine .143): of the client's request, or of the query alone.
+    final mondrian.server.ClientRequest opened = execution.getClientRequest() == null
+      ? mondrian.server.ClientRequest.forOneQuery() : null;
+    final mondrian.server.ClientRequest request = opened != null ? opened : execution.getClientRequest();
+    if ( request == null ) {
+      return executeInSpan( execution );
+    }
+    execution.startClientQuery( request );
+    final mondrian.server.ClientRequest before = request.enter();
+    final long start = System.currentTimeMillis();
+    final long startNanos = System.nanoTime();
+    Result result = null;
+    Throwable failure = null;
+    try {
+      result = executeInSpan( execution );
+      return result;
+    } catch ( RuntimeException | Error e ) {
+      failure = e;
+      throw e;
+    } finally {
+      RolapWorkload.finishQuery(
+        request, execution, start, ( System.nanoTime() - startNanos ) / 1000000, result, failure );
+      mondrian.server.ClientRequest.leave( before );
+      if ( opened != null ) {
+        opened.close();
+      }
+    }
+  }
+
+  private Result executeInSpan( final Execution execution ) {
     execution.setContextMap();
     // The execution's span. It is made current, so the SQL that loads its cells -- run on
     // segment-loader threads that copy this thread's ThreadContext -- nests under it.

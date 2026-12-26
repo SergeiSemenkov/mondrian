@@ -176,6 +176,13 @@ public class FastBatchingCellReader implements CellReader {
         return RolapUtil.valueNotReadyException;
     }
 
+    /** The segments that have served cells so far; this reader's thread only. */
+    java.util.Collection<Segment> getUsedSegments() {
+        return pinnedSegments instanceof AggregationManager.PinSetImpl
+            ? (AggregationManager.PinSetImpl) pinnedSegments
+            : java.util.Collections.<Segment>emptySet();
+    }
+
     public int getMissCount() {
         return missCount;
     }
@@ -621,12 +628,13 @@ class BatchLoader {
 
         boolean success =
             loadFromCaches(request, key, converter);
-        // Skip the batch if we already have a rollup for it.
-        if (rollupBitmaps.contains(request.getConstrainedColumnsBitKey())) {
-            return;
-        }
-
         // As a last resort, we load from SQL.
+        //
+        // A request that a planned rollup covers is a success. One that merely has the same columns as
+        // a planned rollup is not: up to engine .142 every such request waited for the next pass, other
+        // measures and other values too, so a pass could bring a single cell, and a query failed with
+        // "Failed to load all aggregations after 10 passes" when the cache held rollup candidates for
+        // some of its cells (Power BI Tests, 2026-12-26).
         if (!success) {
             loadFromSql(request, key, converter);
         }
@@ -716,13 +724,14 @@ class BatchLoader {
             return true;
         }
 
+        // Do not try to roll up if a rollup already planned for the same
+        // measure covers this request. If we're wrong, we'll be back.
+        if (isRequestCoveredByRollups(request)) {
+            return true;
+        }
+
         // Try to roll up if the measure's rollup aggregator supports
         // "fast" aggregation from raw objects.
-        //
-        // Do not try to roll up if this request has already chosen a rollup
-        // with the same target dimensionality. It is quite likely that the
-        // other rollup will satisfy this request, and it's complicated to be
-        // 100% sure. If we're wrong, we'll be back.
 
         // Also make sure that we don't try to rollup a measure which
         // doesn't support rollup from raw data, like a distinct count
@@ -734,8 +743,7 @@ class BatchLoader {
             && measure.getAggregator().supportsFastAggregates(
                 measure.getDatatype())
             && measure.getAggregator().getRollup().supportsFastAggregates(
-                measure.getDatatype())
-            && !isRequestCoveredByRollups(request))
+                measure.getDatatype()))
         {
             // Don't even bother doing a segment lookup if we can't
             // rollup that measure.
@@ -768,43 +776,36 @@ class BatchLoader {
     }
 
       /**
-       * Checks if the request can be satisfied by a rollup already in place
-       * and moves that rollup to the top of the list if not there.
+       * Checks if the request will be satisfied by a rollup already planned: of the same measure, under
+       * the same predicates, to the same columns, and from segments that hold the request's values. Only
+       * the first candidate list counts, the one the rollup is made from.
        */
       private boolean isRequestCoveredByRollups(CellRequest request) {
-          BitKey bitKey = request.getConstrainedColumnsBitKey();
-          if (!rollupBitmaps.contains(bitKey)) {
+          if (!rollupBitmaps.contains(request.getConstrainedColumnsBitKey())) {
               return false;
           }
-          List<SegmentHeader> firstOkList = null;
           for (RollupInfo rollupInfo : rollups) {
-              if (!rollupInfo.constrainedColumnsBitKey.equals(bitKey)) {
-                  continue;
-              }
-              int candidateListsIdx = 0;
-              // bitkey is the same, are the constrained values compatible?
-              candidatesLoop:
-                  for (List<SegmentHeader> candList
-                      : rollupInfo.candidateLists)
-                  {
-                      for (SegmentHeader header : candList) {
-                          if (headerCoversRequest(header, request)) {
-                              firstOkList = candList;
-                              break candidatesLoop;
-                          }
-                      }
-                      candidateListsIdx++;
-                  }
-              if (firstOkList != null) {
-                  if (candidateListsIdx > 0) {
-                      // move good candidate list to first position
-                      rollupInfo.candidateLists.remove(candidateListsIdx);
-                      rollupInfo.candidateLists.set(0, firstOkList);
-                  }
+              if (rollupInfo.isFor(request)
+                  && headersCoverRequest(rollupInfo.candidateLists.get(0), request))
+              {
                   return true;
               }
           }
           return false;
+      }
+
+      private boolean headersCoverRequest(
+          List<SegmentHeader> headers,
+          CellRequest request)
+      {
+          // Each segment of a combination matches the values that are kept;
+          // together they hold the values that are aggregated away.
+          for (SegmentHeader header : headers) {
+              if (!headerCoversRequest(header, request)) {
+                  return false;
+              }
+          }
+          return true;
       }
 
       /**
@@ -1100,6 +1101,8 @@ class BatchLoader {
         final BitKey constrainedColumnsBitKey;
         final RolapStar.Measure measure;
         final List<List<SegmentHeader>> candidateLists;
+        private final List<String> compoundPredicates;
+        private final String subcubePredicate;
 
         RollupInfo(
             CellRequest request,
@@ -1109,6 +1112,19 @@ class BatchLoader {
             constrainedColumns = request.getConstrainedColumns();
             constrainedColumnsBitKey = request.getConstrainedColumnsBitKey();
             measure = request.getMeasure();
+            compoundPredicates = request.getCompoundPredicateStrings();
+            subcubePredicate = request.getSubcubePredicateString();
+        }
+
+        /** Whether the request is for this rollup's measure and columns, under the same predicates. */
+        boolean isFor(CellRequest request) {
+            return measure.equals(request.getMeasure())
+                && constrainedColumnsBitKey.equals(
+                    request.getConstrainedColumnsBitKey())
+                && Objects.equals(
+                    compoundPredicates, request.getCompoundPredicateStrings())
+                && Objects.equals(
+                    subcubePredicate, request.getSubcubePredicateString());
         }
     }
 

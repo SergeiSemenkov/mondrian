@@ -114,8 +114,30 @@ public class MondrianModuleServletRegistrar implements ServletContextListener {
         mondrian.util.JdbcDriverDirectory.setDefaultDirectory(ctx.getRealPath("/drivers"));
         mondrian.util.JdbcDriverDirectory.loadAll();
 
+        startXmlaFirst(ctx);
+
         discoverServlets(resolved);
         registerDiscoveredServlets(ctx);
+    }
+
+    /**
+     * Has the container start the XML/A servlet with the web application, not at its first
+     * request: its server is the common one (engine .143), and MCP or REST could be asked first.
+     * Done here and not only in web.xml, because deployments with sign-in bring their own web.xml.
+     */
+    private static void startXmlaFirst(ServletContext ctx) {
+        for (jakarta.servlet.ServletRegistration servlet : ctx.getServletRegistrations().values()) {
+            if (!mondrian.xmla.impl.MondrianXmlaServlet.class.getName().equals(servlet.getClassName())) {
+                continue;
+            }
+            // Tomcat's registration of a servlet from web.xml is a Dynamic one too
+            if (servlet instanceof ServletRegistration.Dynamic) {
+                ((ServletRegistration.Dynamic) servlet).setLoadOnStartup(1);
+            } else {
+                LOGGER.warn("Servlet '" + servlet.getName() + "' cannot be started first; without"
+                    + " <load-on-startup> in web.xml, MCP and REST may not share its server.");
+            }
+        }
     }
 
     @Override

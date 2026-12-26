@@ -91,6 +91,13 @@ public class Execution {
 
   private final Execution parent;
 
+  /** The client's request this is for, when somebody wants its record (engine .143), or null. */
+  private volatile ClientRequest clientRequest = ClientRequest.current();
+  /** Whether this executes a client's query, and is not one of the engine's own. */
+  private volatile boolean clientQuery;
+  /** The segments the query's cells were read from, for its record; only with a request. */
+  private java.util.Collection<mondrian.rolap.agg.Segment> usedSegments;
+
   public Execution( Statement statement, long timeoutIntervalMillis ) {
     Execution parentExec = null;
     if ( !Locus.isEmpty() ) {
@@ -429,6 +436,34 @@ public class Execution {
 
   public final QueryTiming getQueryTiming() {
     return queryTiming;
+  }
+
+  public ClientRequest getClientRequest() {
+    return clientRequest;
+  }
+
+  /** Marks a client's query, before it runs. */
+  public void startClientQuery( ClientRequest request ) {
+    clientRequest = request;
+    clientQuery = true;
+  }
+
+  /** The id of the client's query this runs for: its own, or that of a parent; -1 without one. */
+  public long getClientQueryId() {
+    for ( Execution e = this; e != null; e = e.parent ) {
+      if ( e.clientQuery ) {
+        return e.id;
+      }
+    }
+    return -1;
+  }
+
+  public void setUsedSegments( java.util.Collection<mondrian.rolap.agg.Segment> segments ) {
+    usedSegments = segments;
+  }
+
+  public java.util.Collection<mondrian.rolap.agg.Segment> getUsedSegments() {
+    return usedSegments;
   }
 
   public final long getId() {

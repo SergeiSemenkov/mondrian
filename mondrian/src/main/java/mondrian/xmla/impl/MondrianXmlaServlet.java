@@ -47,7 +47,7 @@ public class MondrianXmlaServlet extends DefaultXmlaServlet {
             RepositoryContentFinder contentFinder =
                 makeContentFinder(dataSources);
             server =
-                MondrianServer.createWithRepository(
+                MondrianServer.createCommon(
                     contentFinder, catalogLocator);
         }
         return (XmlaHandler.ConnectionFactory) server;

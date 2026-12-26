@@ -957,6 +957,10 @@ public class XmlaHandler {
     private void executeTraced(XmlaRequest request, XmlaResponse response)
         throws XmlaException
     {
+        if (request.getProperties() != null) {
+            mondrian.server.ClientRequest.application(
+                request.getProperties().get("SspropInitAppName"));
+        }
         mondrian.trace.Tracing.SpanHandle span =
             mondrian.trace.Tracing.start("xmla.execute", true, true);
         if (!span.isRecording()) {
@@ -1181,7 +1185,7 @@ public class XmlaHandler {
                             mondrian.olap.MondrianServer.forConnection(rolapConnection1);
                     String sessionId = rolapConnection1.getConnectInfo().get("sessionId");
                     for(mondrian.server.Statement statement: mondrianServer.getStatements(sessionId)) {
-                        if(statement.getMondrianConnection().getConnectInfo().get("sessionId").equals(rolapConnection1.getConnectInfo().get("sessionId"))){
+                        if(sessionId != null && sessionId.equals(statement.getMondrianConnection().getConnectInfo().get("sessionId"))){
                             statement.cancel();
                         }
                     }

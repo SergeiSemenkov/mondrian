@@ -249,6 +249,11 @@ public class MemberListCrossJoinArg implements CrossJoinArg {
         return hasAllMember;
     }
 
+    /** Whether the members are those left out, not those listed. */
+    public boolean isExclude() {
+        return exclude;
+    }
+
     public int hashCode() {
         int c = 12;
         for (RolapMember member : members) {
@@ -272,6 +277,9 @@ public class MemberListCrossJoinArg implements CrossJoinArg {
             return false;
         }
         if (this.exclude != that.exclude) {
+            return false;
+        }
+        if (this.members.size() != that.members.size()) {
             return false;
         }
         for (int i = 0; i < members.size(); i++) {

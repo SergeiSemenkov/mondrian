@@ -18,6 +18,7 @@ import mondrian.resource.MondrianResource;
 import mondrian.rolap.RolapConnection;
 import mondrian.rolap.RolapResultShepherd;
 import mondrian.rolap.RolapSchema;
+import mondrian.rolap.RolapSchemaPool;
 import mondrian.rolap.agg.AggregationManager;
 import mondrian.server.monitor.*;
 import mondrian.spi.CatalogLocator;
@@ -63,7 +64,8 @@ public class MondrianServerImpl
 
     private final Repository repository;
 
-    private static ArrayList<MondrianServerImpl> servers = new ArrayList<>();
+    private static final List<MondrianServerImpl> servers =
+        new java.util.concurrent.CopyOnWriteArrayList<>();
 
     public static List<MondrianServerImpl> getServers() {
         return servers;
@@ -358,7 +360,7 @@ public class MondrianServerImpl
     }
 
     private void shutdown(boolean silent) {
-        if (this == MondrianServerRegistry.INSTANCE.staticServer) {
+        if (MondrianServerRegistry.INSTANCE.isStatic(this)) {
             LOGGER.warn("Can't shutdown the static server.");
             return;
         }
@@ -368,7 +370,16 @@ public class MondrianServerImpl
             }
             throw new MondrianException("Server already shutdown.");
         }
+        // The schemas loaded while this was the common server work through it: a later server,
+        // in the same JVM, loads its own.
+        for (RolapSchema schema : RolapSchemaPool.instance().getRolapSchemas()) {
+            if (schema.getInternalConnection().getServer() == this) {
+                RolapSchemaPool.instance().remove(schema);
+            }
+        }
         this.shutdown  = true;
+        MondrianServerRegistry.INSTANCE.onShutdown(this);
+        servers.remove(this);
         aggMgr.shutdown();
         Session.shutdown();
         monitor.shutdown();

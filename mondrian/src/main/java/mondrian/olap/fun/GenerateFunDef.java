@@ -92,8 +92,19 @@ class GenerateFunDef extends FunDefBase {
             final String literalArg = getLiteralArg(call, 2, "", ReservedWords);
             final boolean all = literalArg.equalsIgnoreCase("ALL");
             final int arityOut = call.getType().getArity();
+            // Where the first set's members are not in the result, or the second set does not
+            // follow them, a tuple that is empty beside them can be a row that is not (.143).
+            boolean nonEmpty = mondrian.olap.type.TypeUtil.isWithin(
+                call.getArg(0).getType(), call.getType());
+            if (nonEmpty) {
+                for (Hierarchy hierarchy
+                    : mondrian.olap.type.TypeUtil.getHierarchies(call.getArg(0).getType()))
+                {
+                    nonEmpty &= listCalc2.dependsOn(hierarchy);
+                }
+            }
             return new GenerateListCalcImpl(
-                call, iterCalc, listCalc2, arityOut, all);
+                call, iterCalc, listCalc2, arityOut, all, nonEmpty);
         }
     }
 
@@ -102,19 +113,22 @@ class GenerateFunDef extends FunDefBase {
         private final ListCalc listCalc2;
         private final int arityOut;
         private final boolean all;
+        private final boolean nonEmpty;
 
         public GenerateListCalcImpl(
             ResolvedFunCall call,
             IterCalc iterCalc,
             ListCalc listCalc2,
             int arityOut,
-            boolean all)
+            boolean all,
+            boolean nonEmpty)
         {
             super(call, new Calc[]{iterCalc, listCalc2});
             this.iterCalc1 = iterCalc;
             this.listCalc2 = listCalc2;
             this.arityOut = arityOut;
             this.all = all;
+            this.nonEmpty = nonEmpty;
         }
 
         public TupleList evaluateList(Evaluator evaluator) {
@@ -124,6 +138,14 @@ class GenerateFunDef extends FunDefBase {
                 final TupleIterable iterable1 =
                         iterCalc1.evaluateIterable(evaluator);
                 evaluator.restore(savepoint);
+                // That removed the savepoint as well. Without a new one, setContext below
+                // takes a member that the caller has set for one saved here, and the last
+                // tuple stays in the caller's context: Generate({b}, Filter(Exists(x,
+                // Generate(...)), m > 0)) read m at that tuple instead of b.
+                evaluator.savepoint();
+                if (!nonEmpty) {
+                    evaluator.setNonEmpty(false);
+                }
                 TupleList result = TupleCollections.createList(arityOut);
                 Execution execution = Locus.peek().execution;
                 if (all) {
@@ -196,6 +218,7 @@ class GenerateFunDef extends FunDefBase {
         public String evaluateString(Evaluator evaluator) {
             final int savepoint = evaluator.savepoint();
             try {
+                evaluator.setNonEmpty(false);
                 StringBuilder buf = new StringBuilder();
                 int k = 0;
                 final TupleIterable iter11 =

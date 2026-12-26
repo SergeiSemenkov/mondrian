@@ -134,6 +134,9 @@ public final class WorkloadRecord {
   private final long sqlId;
   private final String component;
   private final String executionId;
+  private final String queryExecutionId;
+  private final String requestId;
+  private final String serverRun;
   private final String statementId;
   private final String traceId;
   private final String catalog;
@@ -167,6 +170,9 @@ public final class WorkloadRecord {
     this.sqlId = b.sqlId;
     this.component = b.component;
     this.executionId = b.executionId;
+    this.queryExecutionId = b.queryExecutionId;
+    this.requestId = b.requestId;
+    this.serverRun = b.serverRun;
     this.statementId = b.statementId;
     this.traceId = b.traceId;
     this.catalog = b.catalog;
@@ -217,6 +223,25 @@ public final class WorkloadRecord {
   /** The MDX execution the statement belongs to, or null. */
   public String getExecutionId() {
     return executionId;
+  }
+
+  /**
+   * The execution of the client's query the statement was sent for ({@link QueryRecord#getExecutionId}):
+   * mostly {@link #getExecutionId()}, another where the engine read members in an execution of its own.
+   * Null outside a query, and when no query records are wanted (engine .143).
+   */
+  public String getQueryExecutionId() {
+    return queryExecutionId;
+  }
+
+  /** The client's request ({@link QueryRecord#getRequestId}), or null (engine .143). */
+  public String getRequestId() {
+    return requestId;
+  }
+
+  /** Unique per start of the server: ids start again with it (engine .143). */
+  public String getServerRun() {
+    return serverRun;
   }
 
   /** The MDX statement the execution belongs to, or null. */
@@ -358,6 +383,9 @@ public final class WorkloadRecord {
     private long sqlId;
     private String component;
     private String executionId;
+    private String queryExecutionId;
+    private String requestId;
+    private String serverRun;
     private String statementId;
     private String traceId;
     private String catalog;
@@ -411,6 +439,14 @@ public final class WorkloadRecord {
 
     public Builder executionId( String v ) {
       executionId = v;
+      return this;
+    }
+
+    /** The query, the request and the server's run the statement belongs to. */
+    public Builder query( String queryExecutionId, String requestId, String serverRun ) {
+      this.queryExecutionId = queryExecutionId;
+      this.requestId = requestId;
+      this.serverRun = serverRun;
       return this;
     }
 

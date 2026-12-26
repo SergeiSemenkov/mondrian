@@ -19,6 +19,7 @@ import mondrian.server.Execution;
 import mondrian.server.Locus;
 import mondrian.server.Workload;
 import mondrian.spi.Dialect;
+import mondrian.spi.QueryRecord;
 import mondrian.spi.WorkloadRecord;
 import mondrian.trace.Tracing;
 
@@ -219,6 +220,10 @@ public final class RolapWorkload {
       return;
     }
     b.executionId( String.valueOf( execution.getId() ) );
+    final mondrian.server.ClientRequest request = execution.getClientRequest();
+    final long query = request == null ? -1 : execution.getClientQueryId();
+    b.query( query < 0 ? null : String.valueOf( query ), request == null ? null : request.getId(),
+      mondrian.server.ClientRequest.SERVER_RUN );
     mondrian.server.Statement statement = execution.getMondrianStatement();
     if ( statement == null ) {
       return;
@@ -244,6 +249,91 @@ public final class RolapWorkload {
         b.dialect( dialectName( schema.getDialect() ) );
       }
     }
+  }
+
+  /** Shapes kept in a query's record, and segments looked at for them. */
+  private static final int MAX_SHAPES = 20;
+  private static final int MAX_SEGMENTS = 5000;
+
+  /** Builds the record of a client's query and leaves it with its request. Never throws. */
+  static void finishQuery(
+    mondrian.server.ClientRequest request, Execution execution, long startMillis, long executeMillis,
+    mondrian.olap.Result result, Throwable failure ) {
+    try {
+      final mondrian.server.Statement statement = execution.getMondrianStatement();
+      final RolapConnection connection = statement.getMondrianConnection();
+      final RolapSchema schema = connection.getSchema();
+      final Util.PropertyList info = connection.getConnectInfo();
+      final Cube cube = statement.getQuery() == null ? null : statement.getQuery().getCube();
+      final QueryRecord.Builder b = new QueryRecord.Builder()
+        .start( startMillis )
+        .ids( mondrian.server.ClientRequest.SERVER_RUN, request.getId(), String.valueOf( execution.getId() ),
+          String.valueOf( statement.getId() ), Tracing.currentTraceId() )
+        .model( connection.getCatalogName(), schema == null ? null : schema.getName(),
+          schema == null || schema.getChecksum() == null ? null : schema.getChecksum().toString(),
+          cube == null ? null : cube.getName() )
+        .caller( info.get( "sessionId" ), info.get( RolapConnectionProperties.Role.name() ) )
+        .executeMillis( executeMillis )
+        .cells( result == null ? -1 : result.getCellsCount(), execution.getCellCacheMissCount() )
+        .failure( failure == null ? null : failure.getClass().getName() );
+      shapes( b, execution.getUsedSegments() );
+      request.queryFinished( execution.getId(), b );
+    } catch ( Throwable t ) {
+      // A record that cannot be built is not sent.
+    } finally {
+      execution.setUsedSegments( null );
+    }
+  }
+
+  /** What the query's cells were, from the segments they were read from, whoever loaded those. */
+  private static void shapes( QueryRecord.Builder b, java.util.Collection<Segment> segments ) {
+    if ( segments == null || segments.isEmpty() ) {
+      return;
+    }
+    final Map<java.util.List<Object>, Segment> first = new java.util.LinkedHashMap<>();
+    final Map<java.util.List<Object>, Set<String>> measures = new HashMap<>();
+    int n = 0;
+    for ( Segment s : segments ) {
+      if ( ++n > MAX_SEGMENTS ) {
+        break;
+      }
+      final int[] values = new int[ s.predicates.length ];
+      for ( int i = 0; i < values.length; i++ ) {
+        values[ i ] = valueCount( s.predicates[ i ] );
+      }
+      final java.util.List<Object> key = java.util.Arrays.asList(
+        System.identityHashCode( s.getStar() ), s.measure.getCubeName(), s.getConstrainedColumnsBitKey(),
+        java.util.Arrays.hashCode( values ), compoundCount( s ), s.subcubePredicate != null );
+      first.putIfAbsent( key, s );
+      measures.computeIfAbsent( key, k -> new java.util.TreeSet<>() ).add( s.measure.getName() );
+    }
+    final java.util.List<QueryRecord.Shape> shapes = new java.util.ArrayList<>();
+    final Map<java.util.List<Object>, Map<RolapStar.Column, String>> levels = new HashMap<>();
+    for ( Map.Entry<java.util.List<Object>, Segment> e : first.entrySet() ) {
+      if ( shapes.size() == MAX_SHAPES ) {
+        break;
+      }
+      final Segment s = e.getValue();
+      final RolapStar star = s.getStar();
+      final Map<RolapStar.Column, String> names = levels.computeIfAbsent(
+        e.getKey().subList( 0, 2 ), k -> levelsOf( star, s.measure.getCubeName() ) );
+      final java.util.List<QueryRecord.Level> ls = new java.util.ArrayList<>();
+      final RolapStar.Column[] columns = s.getColumns();
+      for ( int i = 0; i < columns.length; i++ ) {
+        final String name = names.get( columns[ i ] );
+        ls.add( new QueryRecord.Level(
+          name != null ? name : columns[ i ].generateExprString( star.getSqlQuery() ),
+          valueCount( i < s.predicates.length ? s.predicates[ i ] : null ) ) );
+      }
+      shapes.add( new QueryRecord.Shape(
+        s.measure.getCubeName(), star.getFactTable().getAlias(), ls,
+        new java.util.ArrayList<>( measures.get( e.getKey() ) ), compoundCount( s ), s.subcubePredicate != null ) );
+    }
+    b.shapes( shapes, first.size() - shapes.size() );
+  }
+
+  private static int compoundCount( Segment s ) {
+    return s.getCompoundPredicateList() == null ? 0 : s.getCompoundPredicateList().size();
   }
 
   private static WorkloadRecord.Kind kindOf( String purpose ) {

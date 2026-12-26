@@ -65,10 +65,24 @@ public abstract class MondrianServer {
     }
 
     /**
+     * As {@link #createWithRepository}, and makes the server the common one: the
+     * one {@link #forId} returns for a null id, until it is shut down. The XML/A
+     * servlet's server is, so that XML/A, MCP and REST share one (engine .143).
+     */
+    public static MondrianServer createCommon(
+        RepositoryContentFinder contentFinder,
+        CatalogLocator catalogLocator)
+    {
+        return MondrianServerRegistry.INSTANCE.createCommon(
+            contentFinder,
+            catalogLocator);
+    }
+
+    /**
      * Returns the server with the given id.
      *
-     * <p>If id is null, returns the catalog-less server. (The catalog-less
-     * server can also be acquired using its id.)</p>
+     * <p>If id is null, returns the common server ({@link #createCommon}), or
+     * the catalog-less server where there is none.</p>
      *
      * <p>If server is not found, returns null.</p>
      *

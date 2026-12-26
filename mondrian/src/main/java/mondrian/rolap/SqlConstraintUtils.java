@@ -104,11 +104,7 @@ public class SqlConstraintUtils {
     RolapEvaluator rEvaluator = (RolapEvaluator) evaluator;
     // decide if we should use the tuple-based version instead
     TupleList slicerTuples = rEvaluator.getOptimizedSlicerTuples( baseCube );
-    boolean disjointSlicerTuples = false;
-    if ( slicerTuples != null && !slicerTuples.isEmpty() && ( SqlConstraintUtils.isDisjointTuple( slicerTuples )
-        || rEvaluator.isMultiLevelSlicerTuple() ) ) {
-      disjointSlicerTuples = true;
-    }
+    boolean disjointSlicerTuples = isConstrainedByTuples( rEvaluator, slicerTuples );
 
     TupleConstraintStruct expandedSet =
         makeContextConstraintSet( rEvaluator, restrictMemberTypes, disjointSlicerTuples );
@@ -217,6 +213,43 @@ public class SqlConstraintUtils {
     addRoleAccessConstraints( sqlQuery, aggStar, restrictMemberTypes, baseCube, evaluator );
   }
 
+  private static boolean isConstrainedByTuples( RolapEvaluator evaluator, TupleList slicerTuples ) {
+    return slicerTuples != null && !slicerTuples.isEmpty()
+        && ( isDisjointTuple( slicerTuples ) || evaluator.isMultiLevelSlicerTuple() );
+  }
+
+  /**
+   * Sets the bits of the columns that {@link #addContextConstraint} names for the slicer's tuples: an aggregate
+   * table without one of them cannot answer (it was chosen by the context's members alone, and the statement
+   * failed with a NullPointerException, N23).
+   */
+  static void addSlicerTupleColumns( RolapEvaluator evaluator, RolapCube baseCube, BitKey levelBitKey ) {
+    TupleList slicerTuples = evaluator.getOptimizedSlicerTuples( baseCube );
+    if ( !isConstrainedByTuples( evaluator, slicerTuples ) ) {
+      return;
+    }
+    Set<Level> levels = new HashSet<Level>();
+    for ( List<Member> tuple : slicerTuples ) {
+      for ( Member member : tuple ) {
+        levels.add( member.getLevel() );
+      }
+    }
+    for ( Level tupleLevel : levels ) {
+      // As in addMember: the parents until a unique level.
+      for ( RolapLevel level = (RolapLevel) tupleLevel; level != null && !level.isAll();
+          level = (RolapLevel) level.getParentLevel() ) {
+        RolapStar.Column column =
+            level instanceof RolapCubeLevel ? ( (RolapCubeLevel) level ).getBaseStarKeyColumn( baseCube ) : null;
+        if ( column != null ) {
+          levelBitKey.set( column.getBitPosition() );
+        }
+        if ( level.isUnique() ) {
+          break;
+        }
+      }
+    }
+  }
+
   private static TupleConstraintStruct makeContextConstraintSet( Evaluator evaluator, boolean restrictMemberTypes,
       boolean isTuple ) {
     // Add constraint using the current evaluator context
@@ -256,15 +289,23 @@ public class SqlConstraintUtils {
     StarPredicate tupleListPredicate =
         getSlicerTuplesPredicate( slicerTuples, baseCube, aggStar, sqlQuery, evaluator );
 
+    // A tuple of All members only restricts nothing, and so do the tuples together: a slicer with
+    // every quarter beside another set of the Time dimension has the All member for them. Its
+    // predicate has no columns, and asking for them failed with a NullPointerException.
+    boolean unrestricted = false;
+    for ( StarPredicate tuple : ( (OrPredicate) tupleListPredicate ).getChildren() ) {
+      unrestricted |= ( (AndPredicate) tuple ).getChildren().isEmpty();
+    }
+
     // get columns constrained by slicer
-    BitKey slicerBitKey = tupleListPredicate.getConstrainedColumnBitKey();
+    BitKey slicerBitKey = unrestricted ? null : tupleListPredicate.getConstrainedColumnBitKey();
     // constrain context members not in slicer tuples
     RolapStar.Column[] columns = request.getConstrainedColumns();
     Object[] values = request.getSingleValues();
     for ( int i = 0; i < columns.length; i++ ) {
       final RolapStar.Column column = columns[i];
       final String value = String.valueOf( values[i] );
-      if ( !slicerBitKey.get( column.getBitPosition() ) ) {
+      if ( slicerBitKey == null || !slicerBitKey.get( column.getBitPosition() ) ) {
         // column not constrained by tupleSlicer
         String expr = getColumnExpr( sqlQuery, aggStar, column );
         addSimpleColumnConstraint( sqlQuery, column, expr, value );
@@ -274,9 +315,11 @@ public class SqlConstraintUtils {
     }
 
     // add our slicer tuples
-    StringBuilder buffer = new StringBuilder();
-    tupleListPredicate.toSql( sqlQuery, buffer );
-    sqlQuery.addWhere( buffer.toString() );
+    if ( !unrestricted ) {
+      StringBuilder buffer = new StringBuilder();
+      tupleListPredicate.toSql( sqlQuery, buffer );
+      sqlQuery.addWhere( buffer.toString() );
+    }
 
     // force Role based Access filtering
     addRoleAccessConstraints( sqlQuery, aggStar, restrictMemberTypes, baseCube, evaluator );
@@ -659,13 +702,25 @@ public class SqlConstraintUtils {
 
     if ( hasMultiPositionSlicer( expandedSlicers ) ) {
       for ( Member slicerMember : expandedSlicers ) {
-        if ( slicerMember.isMeasure() ) {
+        if ( slicerMember.isMeasure() || isOverridden( slicerMember.getHierarchy(), (RolapEvaluator) evaluator ) ) {
           continue;
         }
         addSlicedMemberToMap( mapOfSlicerMembers, slicerMember );
       }
     }
     return mapOfSlicerMembers;
+  }
+
+  /**
+   * Whether a set stands at another member of a hierarchy than the slicer does: Generate({[Gender].[F]}, ...)
+   * under a slicer of F and M reads F alone.
+   */
+  private static boolean isOverridden( Hierarchy hierarchy, RolapEvaluator evaluator ) {
+    if ( evaluator.isAtCompoundSlicer( hierarchy ) ) {
+      return false;
+    }
+    Set<Member> members = evaluator.getSlicerMembersByHierarchy().get( hierarchy );
+    return members != null && !( members.size() == 1 && members.contains( evaluator.getContext( hierarchy ) ) );
   }
 
   /**
@@ -864,30 +919,6 @@ public class SqlConstraintUtils {
     }
 
     return uniqueMembers;
-  }
-
-  protected static Member[] expandMultiPositionSlicerMembers( Member[] members, Evaluator evaluator ) {
-    Map<Hierarchy, Set<Member>> mapOfSlicerMembers = null;
-    if ( evaluator instanceof RolapEvaluator ) {
-      // get the slicer members from the evaluator
-      mapOfSlicerMembers = ( (RolapEvaluator) evaluator ).getSlicerMembersByHierarchy();
-    }
-    if ( mapOfSlicerMembers != null ) {
-      List<Member> listOfMembers = new ArrayList<Member>();
-      // Iterate the given list of members, removing any whose hierarchy
-      // has multiple members on the slicer axis
-      for ( Member member : members ) {
-        Hierarchy hierarchy = member.getHierarchy();
-        if ( !mapOfSlicerMembers.containsKey( hierarchy ) || mapOfSlicerMembers.get( hierarchy ).size() < 2
-            || member instanceof RolapResult.CompoundSlicerRolapMember ) {
-          listOfMembers.add( member );
-        } else {
-          listOfMembers.addAll( mapOfSlicerMembers.get( hierarchy ) );
-        }
-      }
-      members = listOfMembers.toArray( new Member[listOfMembers.size()] );
-    }
-    return members;
   }
 
   /**

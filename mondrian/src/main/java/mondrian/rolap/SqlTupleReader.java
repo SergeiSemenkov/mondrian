@@ -2015,6 +2015,10 @@ public class SqlTupleReader implements TupleReader {
       }
     }
 
+    if ( evaluator instanceof RolapEvaluator ) {
+      SqlConstraintUtils.addSlicerTupleColumns( (RolapEvaluator) evaluator, baseCube, levelBitKey );
+    }
+
     if ( subcubePredicate != null ) {
       levelBitKey = levelBitKey.or( subcubePredicate.getConstrainedColumnBitKey() );
     }
