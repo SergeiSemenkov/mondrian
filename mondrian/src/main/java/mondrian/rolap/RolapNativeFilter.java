@@ -20,7 +20,9 @@ import mondrian.rolap.sql.*;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.sql.DataSource;
@@ -230,6 +232,10 @@ public class RolapNativeFilter extends RolapNativeSet {
       return null;
     }
 
+    if ( sql.getStoredMeasure() == null && !evaluator.isNonEmpty() && isCheaperInMemory( schemaReader, cjArgs ) ) {
+      return null;
+    }
+
     final int savepoint = evaluator.savepoint();
     try {
       overrideContext( evaluator, cjArgs, sql.getStoredMeasure() );
@@ -267,6 +273,40 @@ public class RolapNativeFilter extends RolapNativeSet {
     } finally {
       evaluator.restore( savepoint );
     }
+  }
+
+  /** So many combinations at most are tested in memory rather than in a join of unrelated tables. */
+  private static final long MAX_COMBINATIONS_IN_MEMORY = 1000000;
+
+  /**
+   * Whether the filter is over columns of several dimensions, few enough to combine in memory. Without a measure
+   * there is no fact table between the dimension tables, and the SQL joined them on nothing but the condition: (gender F
+   * and one education, or gender M and another) was every customer with every customer, 105 million rows of FoodMart. In
+   * the bundled HSQLDB that held up every other query for minutes (N49, 2026-12-27). There are never more members than
+   * rows, so the members' combinations are no more than those of the rows.
+   */
+  private static boolean isCheaperInMemory( SchemaReader schemaReader, CrossJoinArg[] args ) {
+    final Set<Dimension> dimensions = new HashSet<Dimension>();
+    for ( CrossJoinArg arg : args ) {
+      if ( arg.getLevel() == null ) {
+        return false;
+      }
+      dimensions.add( arg.getLevel().getDimension() );
+    }
+    if ( dimensions.size() < 2 ) {
+      return false;
+    }
+    long combinations = 1;
+    for ( CrossJoinArg arg : args ) {
+      final List<RolapMember> members = arg.getMembers();
+      final long count = members != null ? members.size()
+          : schemaReader.getLevelCardinality( arg.getLevel(), true, true );
+      combinations *= Math.max( 1, count );
+      if ( count < 0 || combinations > MAX_COMBINATIONS_IN_MEMORY ) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**

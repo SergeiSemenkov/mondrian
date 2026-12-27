@@ -86,6 +86,7 @@ public class AbstractAggregateFunDef extends FunDefBase {
             evaluator.restore(savepoint);
         }
         crossProd(evaluator, currLen);
+        enterSet(evaluator, listCalc);
         return dims;
     }
 
@@ -103,7 +104,14 @@ public class AbstractAggregateFunDef extends FunDefBase {
             evaluator.restore(savepoint);
         }
         crossProd(evaluator, currLen);
+        enterSet(evaluator, iterCalc);
         return iterable;
+    }
+
+    private static void enterSet(Evaluator evaluator, Calc set) {
+        if (evaluator instanceof mondrian.rolap.RolapEvaluator) {
+            ((mondrian.rolap.RolapEvaluator) evaluator).enterSet(set);
+        }
     }
 
     private static void crossProd(Evaluator evaluator, int currLen) {

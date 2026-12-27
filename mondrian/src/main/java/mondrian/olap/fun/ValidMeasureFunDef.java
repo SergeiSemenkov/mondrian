@@ -65,7 +65,21 @@ public class ValidMeasureFunDef extends FunDefBase
             this.calc = calc;
         }
 
+        /**
+         * The context moves for this measure only. It was left moved until engine .144: in
+         * {@code ValidMeasure(a) + b} or {@code IIf(ValidMeasure(a) > 0, b, NULL)}, b was the
+         * total over the dimensions that a has not.
+         */
         public Object evaluate(Evaluator evaluator) {
+            final int savepoint = evaluator.savepoint();
+            try {
+                return evaluateInContext(evaluator);
+            } finally {
+                evaluator.restore(savepoint);
+            }
+        }
+
+        private Object evaluateInContext(Evaluator evaluator) {
             RolapCube baseCube;
             RolapCube virtualCube = (RolapCube) evaluator.getCube();
             final List<Member> memberList = getCalcsMembers(evaluator);

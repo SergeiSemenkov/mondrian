@@ -86,7 +86,10 @@ public class NonEmptyCrossJoinFunDef extends CrossJoinFunDef {
                     final TupleList list1 = listCalc1.evaluateList(evaluator);
                     if (list1.isEmpty()) {
                         evaluator.restore(savepoint);
-                        return list1;
+                        // Not list1 itself: it lacks the second set's columns, and a
+                        // Union of three crossed sets failed with "Tuple length does
+                        // not match arity" when there were no facts (N42).
+                        return TupleCollections.emptyList(getType().getArity());
                     }
                     final TupleList list2 = listCalc2.evaluateList(evaluator);
                     TupleList result = mutableCrossJoin(list1, list2);

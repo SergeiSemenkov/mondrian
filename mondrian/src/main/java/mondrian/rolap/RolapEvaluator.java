@@ -17,6 +17,7 @@ import mondrian.calc.Calc;
 import mondrian.calc.ParameterSlot;
 import mondrian.calc.TupleList;
 import mondrian.calc.impl.DelegatingTupleList;
+import mondrian.olap.type.SetType;
 import mondrian.olap.*;
 import mondrian.olap.fun.*;
 import mondrian.server.Statement;
@@ -103,6 +104,13 @@ public class RolapEvaluator implements Evaluator {
   private int calcBaseAggregationCount;
 
   /**
+   * The hierarchies, by ordinal in the cube, whose members a calculation adds up over a set that does not depend on
+   * the cell; null when none. The cell's own member is there because the set has it, so it counts as moved to like the
+   * others. A total over every gender, on the row F under a subselect on M, was the total without F (2026-12-27).
+   */
+  private boolean[] setHierarchies;
+
+  /**
    * The hierarchies, by ordinal in the cube, whose role total (a role's
    * partial rollup: the sum of the members it may see) is being evaluated;
    * null when none. That total is the cell's own coordinate as the role sees
@@ -180,6 +188,7 @@ public class RolapEvaluator implements Evaluator {
     calculationCount = parent.calculationCount;
     calcBaseMembers = parent.calcBaseMembers;
     calcBaseAggregationCount = parent.calcBaseAggregationCount;
+    setHierarchies = parent.setHierarchies;
     roleRollupHierarchies = parent.roleRollupHierarchies;
     slicerMembers = new ArrayList<Member>( parent.slicerMembers );
     slicerMembersByHierarchy = new HashMap<Hierarchy, Set<Member>>( parent.slicerMembersByHierarchy );
@@ -832,7 +841,7 @@ public class RolapEvaluator implements Evaluator {
             maxSolveMember = measureBeforeAggregate( getAbsoluteMaxSolveOrder() );
             break;
           case SCOPED:
-            maxSolveMember = getScopedMaxSolveOrder();
+            maxSolveMember = measureBeforeSet( getScopedMaxSolveOrder() );
             break;
           default:
             throw Util.unexpected( root.solveOrderMode );
@@ -1253,6 +1262,26 @@ public class RolapEvaluator implements Evaluator {
   }
 
   /**
+   * The same in scoped mode, where a measure that contains Aggregate comes last. Beside a slicer of several
+   * members, or an Aggregate member, it has no aggregator either, and the query failed with "Could not find an
+   * aggregator in the current evaluation context" where the absolute mode answered it.
+   */
+  private RolapCalculation measureBeforeSet( RolapCalculation maxSolveMember ) {
+    if ( maxSolveMember.getHierarchyOrdinal() == 0
+        || !( maxSolveMember.containsAggregateFunction()
+            || maxSolveMember instanceof RolapResult.CompoundSlicerRolapMember ) ) {
+      return maxSolveMember;
+    }
+    for ( int i = 0; i < calculationCount; i++ ) {
+      if ( calculations[i].getHierarchyOrdinal() == 0
+          && getProperty( Property.AGGREGATION_TYPE.name, null ) == null ) {
+        return calculations[i];
+      }
+    }
+    return maxSolveMember;
+  }
+
+  /**
    * The total a role with rollupPolicy "partial" sees (a {@link RolapHierarchy.LimitedRollupMember}) stands for a
    * stored member, and aggregates the measure over the members the role sees. A calculated measure without an
    * aggregator cannot be aggregated ("Could not find an aggregator in the current evaluation context"): it is
@@ -1495,6 +1524,12 @@ public class RolapEvaluator implements Evaluator {
         evaluator.iterationLength = (Integer) evaluator.commands[--evaluator.commandCount];
       }
     },
+    SET_SET_HIERARCHIES( 1 ) {
+      @Override
+      void execute( RolapEvaluator evaluator ) {
+        evaluator.setHierarchies = (boolean[]) evaluator.commands[--evaluator.commandCount];
+      }
+    },
     SET_CELL_READER( 1 ) {
       @Override
       void execute( RolapEvaluator evaluator ) {
@@ -1551,7 +1586,7 @@ public class RolapEvaluator implements Evaluator {
     BitKey moved = template.emptyCopy();
     for ( int i = 0; i < currentMembers.length; i++ ) {
       final RolapMember member = currentMembers[i];
-      if ( member != calcBaseMembers[i] && !member.isAll() && !member.isMeasure() && !member.isCalculated()
+      if ( ( member != calcBaseMembers[i] || setHierarchies != null && setHierarchies[i] ) && !member.isAll() && !member.isMeasure() && !member.isCalculated()
           && !isRoleRollup( member ) ) {
         addLevelColumns( member, baseCube, moved );
       }
@@ -1568,6 +1603,37 @@ public class RolapEvaluator implements Evaluator {
       }
     }
     return moved;
+  }
+
+  /**
+   * Tells that a calculation is about to go through the members of {@code set}, until the enclosing savepoint is
+   * restored. See {@link #setHierarchies}.
+   */
+  public final void enterSet( Calc set ) {
+    if ( calcBaseMembers == null || getQuery().getSubcube() == null || !( set.getType() instanceof SetType ) ) {
+      return;
+    }
+    boolean[] entered = null;
+    for ( Hierarchy hierarchy : ( (SetType) set.getType() ).getHierarchies() ) {
+      if ( !( hierarchy instanceof RolapHierarchy ) || hierarchy.getDimension().isMeasures() ) {
+        continue;
+      }
+      final int i = ( (RolapHierarchy) hierarchy ).getOrdinalInCube();
+      if ( i < 0 || i >= currentMembers.length || calcBaseMembers[i].isAll()
+          || setHierarchies != null && setHierarchies[i] || set.dependsOn( hierarchy ) ) {
+        continue;
+      }
+      if ( entered == null ) {
+        entered = setHierarchies == null ? new boolean[currentMembers.length] : setHierarchies.clone();
+      }
+      entered[i] = true;
+    }
+    if ( entered != null ) {
+      ensureCommandCapacity( commandCount + 2 );
+      commands[commandCount++] = setHierarchies;
+      commands[commandCount++] = Command.SET_SET_HIERARCHIES;
+      setHierarchies = entered;
+    }
   }
 
   /** The members this evaluator aggregates over on {@code hierarchy} are what a role sees of its total. */

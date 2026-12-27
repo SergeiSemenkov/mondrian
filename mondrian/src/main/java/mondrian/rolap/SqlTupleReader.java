@@ -668,12 +668,14 @@ public class SqlTupleReader implements TupleReader {
       targets,
       constraint.getEvaluator().getQuery() );
     List<TupleList> tupleLists = new ArrayList<>();
+    List<TargetBase> targetsAtAllLevel = new ArrayList<>();
 
     for ( List<TargetBase> targetGroup : targetGroups ) {
       boolean allTargetsAtAllLevel = targetGroup.stream()
         .allMatch( t -> t.getLevel().isAll() );
 
       if ( allTargetsAtAllLevel ) {
+        targetsAtAllLevel.addAll( targetGroup );
         continue;
       }
 
@@ -700,6 +702,16 @@ public class SqlTupleReader implements TupleReader {
 
     if ( tupleLists.isEmpty() ) {
       return TupleCollections.emptyList( targets.size() );
+    }
+
+    // Engine .144: a group at the All level needs no SQL, but its members belong in the tuples. Left out, the
+    // projection below failed with "Couldn't find level (All) in tuple": the subtotal of one column over another,
+    // when the measures come from base cubes that join the two differently. The member is
+    // the one Target.addRow gives a column at the All level.
+    for ( TargetBase target : targetsAtAllLevel ) {
+      tupleLists.add( new UnaryTupleList( target.srcMembers != null
+        ? new ArrayList<Member>( target.srcMembers )
+        : Collections.<Member>singletonList( target.memberBuilder.allMember() ) ) );
     }
 
     TupleList tupleList = CrossJoinFunDef.mutableCrossJoin( tupleLists );
