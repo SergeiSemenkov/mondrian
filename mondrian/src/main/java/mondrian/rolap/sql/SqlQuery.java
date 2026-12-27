@@ -232,7 +232,16 @@ public class SqlQuery {
         buf.setLength(0);
 
         buf.append('(');
-        buf.append(query);
+        if (dialect.getDatabaseProduct() == Dialect.DatabaseProduct.HSQLDB) {
+            // HSQLDB from 2.3.4 on moves a condition on a view's column into
+            // the view and then takes the view for a correlated one: it reads
+            // the view again for every row it is joined to, minutes instead
+            // of milliseconds. It leaves a view with a limit alone.
+            buf.append("select * from (").append(query)
+                .append(") as \"v\" limit ").append(Integer.MAX_VALUE);
+        } else {
+            buf.append(query);
+        }
         buf.append(')');
         if (dialect.allowsAs()) {
             buf.append(" as ");
@@ -740,11 +749,10 @@ public class SqlQuery {
     }
 
     /**
-     * Whether the database may return a group more than once. HSQLDB 2.3.2,
-     * which holds the bundled FoodMart, does so for a join grouped by an
-     * indexed column when nothing is aggregated: 1677 rows for 1396 customers.
-     * The versions that do not (2.3.4 and later) take minutes for some of our
-     * statements. DISTINCT gives each group once, at no cost there.
+     * Whether the database may return a group more than once. HSQLDB before
+     * 2.3.4 does so for a join grouped by an indexed column when nothing is
+     * aggregated: 1677 rows for 1396 customers. DISTINCT gives each group
+     * once, at no cost there.
      */
     private boolean isGroupRepeated() {
         if (dialect.getDatabaseProduct() != Dialect.DatabaseProduct.HSQLDB
