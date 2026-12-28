@@ -313,6 +313,10 @@ public class Vba {
         // decimal separator. When different decimal separators are used, as in
         // international applications, use CDbl instead to convert a string to
         // a number.
+        //
+        // A text without a number is 0. The text may be "NaN": a sum over a
+        // set is NaN while one of its cells is not loaded yet, and an
+        // exception here would end the query instead of the pass.
 
         string = string.replaceAll("\\s", ""); // remove all whitespace
         if (string.startsWith("&H")) {
@@ -320,19 +324,21 @@ public class Vba {
             Pattern p = Pattern.compile("[0-9a-fA-F]*");
             Matcher m = p.matcher(string);
             m.find();
-            return Integer.parseInt(m.group(), 16);
+            return m.group().isEmpty() ? 0 : Integer.parseInt(m.group(), 16);
         } else if (string.startsWith("&O")) {
             string = string.substring(2);
             Pattern p = Pattern.compile("[0-7]*");
             Matcher m = p.matcher(string);
             m.find();
-            return Integer.parseInt(m.group(), 8);
+            return m.group().isEmpty() ? 0 : Integer.parseInt(m.group(), 8);
         } else {
             // find the first number
             Pattern p = Pattern.compile("-?[0-9]*[.]?[0-9]*");
             Matcher m = p.matcher(string);
             m.find();
-            return Double.parseDouble(m.group());
+            String number = m.group();
+            // Without a digit it is "", "-", "." or "-."
+            return number.matches(".*[0-9].*") ? Double.parseDouble(number) : 0;
         }
     }
 
