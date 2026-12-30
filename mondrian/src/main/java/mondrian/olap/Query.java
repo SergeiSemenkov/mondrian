@@ -2671,6 +2671,10 @@ public class Query extends QueryPart {
                 addSetExpressionToSubcubePredicates(
                     baseCube, listOfSubcubeSets, argExp, negated);
             }
+        } else if (funName.equals("{}") && isAllBut(funCall)) {
+            // {-{...}} is -{...}: a condition, not a list of all the other members (engine .149)
+            addSetExpressionToSubcubePredicates(
+                baseCube, listOfSubcubeSets, funCall.getArg(0), negated);
         } else if (funName.equals("{}")) {
             for (Exp argExp : funCall.getArgs()) {
                 if (argExp instanceof MemberExpr && ((MemberExpr) argExp).getMember().isAll()) {
@@ -2691,7 +2695,9 @@ public class Query extends QueryPart {
                 }
             }
             addSetToSubcubePredicates(baseCube, listOfSubcubeSets, funCall, negated);
-        } else if (funName.equals("-")) {
+        } else if (funName.equals("-") && funCall.getArgCount() == 1) {
+            // Excel's "all but these", -{...}. A - B is a set like any other, below: it was
+            // read as "all but A" (engine .149).
             addSetExpressionToSubcubePredicates(
                 baseCube, listOfSubcubeSets, funCall.getArg(0), !negated);
         } else if (funName.equalsIgnoreCase("Head") && funCall.getArgCount() <= 2) {
@@ -2731,6 +2737,17 @@ public class Query extends QueryPart {
             if (funCall.getArgCount() != 2) {
                 throw new UnsupportedOperationException(
                     funName + " in subcube must have 2 args: " + funCall);
+            }
+            if (negated) {
+                // All but the pairs of A and B: not in A, or not in B (engine .149).
+                final List<StarPredicate> notLeft = new ArrayList<StarPredicate>();
+                final List<StarPredicate> notRight = new ArrayList<StarPredicate>();
+                addSetExpressionToSubcubePredicates(
+                    baseCube, notLeft, funCall.getArg(0), true);
+                addSetExpressionToSubcubePredicates(
+                    baseCube, notRight, funCall.getArg(1), true);
+                addEither(listOfSubcubeSets, notLeft, notRight);
+                return;
             }
             addSetExpressionToSubcubePredicates(
                 baseCube, listOfSubcubeSets, funCall.getArg(0), negated);
@@ -2778,13 +2795,47 @@ public class Query extends QueryPart {
                 && funCall.getArg(0) instanceof MemberExpr
                 && ((MemberExpr) funCall.getArg(0)).getMember().isAll())
         {
+            if (negated) {
+                listOfSubcubeSets.add(falseOn(baseCube, exp)); // all but every member: nothing
+            }
             // Every member of the hierarchy: no restriction. Those of one member are one: until
             // engine .148 FROM (SELECT [Product].[Drink].Children ...) read every product (N75).
         } else {
-            // TopCount, Generate, Except, ... (Excel's Top N): the members the set gives
+            // TopCount, Generate, Except, A - B, ... (Excel's Top N): the members the set gives
             addEvaluatedSetToSubcubePredicates(
                 baseCube, listOfSubcubeSets, exp, negated);
         }
+    }
+
+    /** Adds "left or right"; a side without predicates (not in this base cube) does not count. */
+    private static void addEither(
+        List<StarPredicate> list, List<StarPredicate> left, List<StarPredicate> right)
+    {
+        if (left.isEmpty() || right.isEmpty()) {
+            list.addAll(left);
+            list.addAll(right);
+            return;
+        }
+        list.add(
+            new OrPredicate(
+                Arrays.asList(
+                    left.size() == 1 ? left.get(0) : new AndPredicate(left),
+                    right.size() == 1 ? right.get(0) : new AndPredicate(right))));
+    }
+
+    /** Whether a set is <code>-{...}</code>, also inside braces or parentheses of its own. */
+    private static boolean isAllBut(Exp exp) {
+        while (exp instanceof FunCall && ((FunCall) exp).getArgCount() == 1) {
+            final String name = ((FunCall) exp).getFunName();
+            if (name.equals("-")) {
+                return true;
+            }
+            if (!name.equals("{}") && !name.equals("()")) {
+                return false;
+            }
+            exp = ((FunCall) exp).getArg(0);
+        }
+        return false;
     }
 
     /** The subselect whose axis is being turned into predicates (for addEvaluatedSet...). */
@@ -3074,16 +3125,26 @@ public class Query extends QueryPart {
             return;
         }
 
-        addSetExpressionToSubcubePredicates(
-            baseCube, listOfSubcubeSets, setExp, negated);
-
-        StarPredicate conditionPredicate =
+        final StarPredicate conditionPredicate =
             createConditionSubcubePredicate(baseCube, conditionExp);
+        if (negated) {
+            // All but the members of the set that meet the condition: not in the set, or not
+            // meeting it. Over every member there is only the condition.
+            final List<StarPredicate> set = new ArrayList<StarPredicate>();
+            addSetExpressionToSubcubePredicates(baseCube, set, setExp, false);
+            if (conditionPredicate != null) {
+                set.add(conditionPredicate);
+            }
+            if (!set.isEmpty()) {
+                listOfSubcubeSets.add(
+                    new NotPredicate(set.size() == 1 ? set.get(0) : new AndPredicate(set)));
+            }
+            return;
+        }
+        addSetExpressionToSubcubePredicates(
+            baseCube, listOfSubcubeSets, setExp, false);
         if (conditionPredicate != null) {
-            listOfSubcubeSets.add(
-                negated
-                    ? new NotPredicate(conditionPredicate)
-                    : conditionPredicate);
+            listOfSubcubeSets.add(conditionPredicate);
         }
     }
 

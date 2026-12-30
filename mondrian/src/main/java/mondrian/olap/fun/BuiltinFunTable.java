@@ -15,8 +15,10 @@ package mondrian.olap.fun;
 import java.io.PrintWriter;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 import mondrian.calc.BooleanCalc;
 import mondrian.calc.Calc;
@@ -63,7 +65,9 @@ import mondrian.olap.fun.extra.NthQuartileFunDef;
 import mondrian.olap.fun.vba.Excel;
 import mondrian.olap.fun.vba.Vba;
 import mondrian.olap.type.LevelType;
+import mondrian.olap.type.MemberType;
 import mondrian.olap.type.NullType;
+import mondrian.olap.type.SetType;
 import mondrian.olap.type.Type;
 
 /**
@@ -1727,9 +1731,33 @@ public class BuiltinFunTable extends FunTableImpl {
                         "Finds the difference between all members and set.",
                         "Pxx")
                 {
+                    public Type getResultType(Validator validator, Exp[] args)
+                    {
+                        // The rest of a set can be on other levels than the set.
+                        final Type type = args[0].getType();
+                        final Hierarchy hierarchy =
+                            type.getArity() == 1 ? type.getHierarchy() : null;
+                        return hierarchy == null
+                            ? super.getResultType(validator, args)
+                            : new SetType(MemberType.forHierarchy(hierarchy));
+                    }
+
                     public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler)
                     {
-                        return compiler.compile(call.getArg(0));
+                        final ListCalc listCalc = compiler.compileList(call.getArg(0));
+                        return new AbstractListCalc(call, new Calc[] {listCalc}) {
+                            public TupleList evaluateList(Evaluator evaluator) {
+                                final TupleList list = listCalc.evaluateList(evaluator);
+                                if (list.getArity() != 1) {
+                                    // A subselect can take it: it does not evaluate the set.
+                                    throw FunUtil.newEvalException(
+                                        null,
+                                        "All but these, -{...}, needs a set of members, not of tuples");
+                                }
+                                return new UnaryTupleList(
+                                    allBut(list.slice(0), evaluator.getSchemaReader()));
+                            }
+                        };
                     }
                 }));
 
@@ -2352,6 +2380,63 @@ public class BuiltinFunTable extends FunTableImpl {
             return o == null || o == mondrian.olap.Util.nullValue
                 || o == mondrian.rolap.RolapUtil.sqlNullValue
                 ? null : toDate(o);
+        }
+    }
+
+    /**
+     * The members that make up everything but the given ones: <code>-{[Drink]}</code> is the other
+     * families, <code>-{[Drink].[Dairy]}</code> the other families and the other departments of Drink.
+     * No two of them overlap, so their sum is the total without the set. Until engine .149 the minus
+     * did nothing here, and -{[Drink]} was Drink.
+     */
+    static List<Member> allBut(List<Member> members, SchemaReader schemaReader) {
+        final Set<Member> without = new HashSet<Member>();
+        final Set<Member> above = new HashSet<Member>();
+        Hierarchy hierarchy = null;
+        for (Member member : members) {
+            if (member == null || member.isNull()) {
+                continue;
+            }
+            hierarchy = member.getHierarchy();
+            if (member.isAll()) {
+                return new ArrayList<Member>();
+            }
+            without.add(member);
+            for (Member parent = member.getParentMember(); parent != null;
+                 parent = parent.getParentMember())
+            {
+                above.add(parent);
+            }
+        }
+        final List<Member> rest = new ArrayList<Member>();
+        if (hierarchy != null) {
+            addAllBut(
+                schemaReader.getHierarchyRootMembers(hierarchy), without, above, schemaReader, rest);
+        }
+        return rest;
+    }
+
+    private static void addAllBut(
+        List<Member> candidates,
+        Set<Member> without,
+        Set<Member> above,
+        SchemaReader schemaReader,
+        List<Member> rest)
+    {
+        for (Member member : candidates) {
+            if (without.contains(member)) {
+                continue;
+            }
+            if (!above.contains(member)) {
+                rest.add(member);
+                continue;
+            }
+            final List<Member> children = schemaReader.getMemberChildren(member);
+            final Member own = member.getDataMember();
+            if (own != null && own != member && !without.contains(own) && !children.contains(own)) {
+                rest.add(own); // a manager's own value
+            }
+            addAllBut(children, without, above, schemaReader, rest);
         }
     }
 

@@ -339,9 +339,12 @@ public class RolapCubeLevel extends RolapLevel {
         RolapCube cube, RolapStar.Column column, RolapCubeMember member)
     {
         final Member parent = member.getParentMember();
-        if (parent != null && !parent.isAll()
+        if (member.getDataMember() == null
+            || parent != null && !parent.isAll()
             && ((RolapMember) parent).getKey().equals(member.getKey()))
         {
+            // Its parent is the manager's parent when it comes from [Manager].DataMember, which
+            // kept the whole team until engine .149.
             // the data member: its own rows
             return new MemberColumnPredicate(column, member);
         }
