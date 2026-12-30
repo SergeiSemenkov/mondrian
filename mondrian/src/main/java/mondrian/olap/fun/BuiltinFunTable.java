@@ -777,6 +777,9 @@ public class BuiltinFunTable extends FunTableImpl {
         builder.define(RankFunDef.Resolver);
 
         builder.define(CacheFunDef.Resolver);
+        builder.define(BoundValueFunDef.BIND);
+        builder.define(BoundValueFunDef.READ);
+        builder.define(ValueTextFunDef.RESOLVER);
 
         builder.define(StdevFunDef.StdevResolver);
         builder.define(StdevFunDef.StddevResolver);
@@ -1698,7 +1701,7 @@ public class BuiltinFunTable extends FunTableImpl {
 
         // <Set> - <Set>
         builder.define(
-                new FunDefBase(
+                new SetMinusResolver(new FunDefBase(
                         "-",
                         "Finds the difference between two sets.",
                         "ixxx")
@@ -1715,11 +1718,11 @@ public class BuiltinFunTable extends FunTableImpl {
 
                 return compiler.compile(exp);
             }
-        });
+        }));
 
         // - <Set>
         builder.define(
-                new FunDefBase(
+                new SetMinusResolver(new FunDefBase(
                         "-",
                         "Finds the difference between all members and set.",
                         "Pxx")
@@ -1728,7 +1731,7 @@ public class BuiltinFunTable extends FunTableImpl {
                     {
                         return compiler.compile(call.getArg(0));
                     }
-                });
+                }));
 
         // <String Expression> || <String Expression>
         builder.define(
@@ -2349,6 +2352,32 @@ public class BuiltinFunTable extends FunTableImpl {
             return o == null || o == mondrian.olap.Util.nullValue
                 || o == mondrian.rolap.RolapUtil.sqlNullValue
                 ? null : toDate(o);
+        }
+    }
+
+    /**
+     * Resolves "-" to the difference of sets only when one of the operands is a
+     * set. Two tuples, or members, are two cells: ([Unit Sales], [Gender].[F])
+     * - ([Unit Sales], [Gender].[M]) is a number. A tuple converts to a set more
+     * easily than to a number, so the query failed with "must not be a set".
+     */
+    private static class SetMinusResolver extends SimpleResolver {
+        SetMinusResolver(FunDef funDef) {
+            super(funDef);
+        }
+
+        public FunDef resolve(
+            Exp[] args,
+            Validator validator,
+            List<Conversion> conversions)
+        {
+            for (Exp arg : args) {
+                final int category = arg.getCategory();
+                if (category != Category.Member && category != Category.Tuple) {
+                    return super.resolve(args, validator, conversions);
+                }
+            }
+            return null;
         }
     }
 }

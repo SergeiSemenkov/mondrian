@@ -232,7 +232,7 @@ public class RankFunDef extends FunDefBase {
           return sortResult.values.length + 1;
         }
 
-        value = coerceValue( sortResult.values, value );
+        value = rankValue( value );
 
         // Look for the ranked value in the array.
         int j = Arrays.binarySearch( sortResult.values, value, Collections.<Object>reverseOrder() );
@@ -240,6 +240,10 @@ public class RankFunDef extends FunDefBase {
           // Value not found. Flip the result to find the
           // insertion point.
           j = -( j + 1 );
+        }
+        // The first of equal values: the search may end at any of them.
+        while ( j > 0 && j < sortResult.values.length && sortResult.values[j - 1].equals( value ) ) {
+          j--;
         }
         return j + 1; // 1-based
       } finally {
@@ -307,7 +311,7 @@ public class RankFunDef extends FunDefBase {
           return sortResult.values.length + 1;
         }
 
-        value = coerceValue( sortResult.values, value );
+        value = rankValue( value );
 
         // Look for the ranked value in the array.
         int j = Arrays.binarySearch( sortResult.values, value, Collections.<Object>reverseOrder() );
@@ -316,6 +320,10 @@ public class RankFunDef extends FunDefBase {
           // insertion point.
           j = -( j + 1 );
         }
+        // The first of equal values: the search may end at any of them.
+        while ( j > 0 && j < sortResult.values.length && sortResult.values[j - 1].equals( value ) ) {
+          j--;
+        }
         return j + 1; // 1-based
       } finally {
         evaluator.getTiming().markEnd( TIMING_NAME );
@@ -323,14 +331,14 @@ public class RankFunDef extends FunDefBase {
     }
   }
 
-  private static Object coerceValue( Object[] values, Object value ) {
-    if ( values.length > 0 ) {
-      final Object firstValue = values[0];
-      if ( firstValue instanceof Integer && value instanceof Double ) {
-        return ( (Double) value ).intValue();
-      }
-    }
-    return value;
+  /**
+   * The value to rank by: any number as a Double. Integers and Doubles in one set (IIf(..., 0, x), CInt) do not compare
+   * with each other, and the query failed; and a Double sought among Integers was cut to a whole number first.
+   */
+  private static Object rankValue( Object value ) {
+    return value instanceof Number && !( value instanceof Double )
+      ? (Object) ( (Number) value ).doubleValue()
+      : value;
   }
 
   private static boolean valueNotReady( Object value ) {
@@ -374,7 +382,6 @@ public class RankFunDef extends FunDefBase {
       RuntimeException exception = null;
       final Map<Member, Object> memberValueMap;
       final Map<List<Member>, Object> tupleValueMap;
-      final int numValues;
       // noinspection unchecked
       final Map<Object, Integer> uniqueValueCounterMap =
           new TreeMap<>( FunUtil.DescendingValueComparator.instance );
@@ -397,7 +404,7 @@ public class RankFunDef extends FunDefBase {
           tupleValueMap = null;
           for ( Member member : list.slice( 0 ) ) {
             evaluator.setContext( member );
-            final Object keyValue = keyCalc.evaluate( evaluator );
+            final Object keyValue = rankValue( keyCalc.evaluate( evaluator ) );
             if ( keyValue instanceof RuntimeException ) {
               if ( exception == null ) {
                 exception = (RuntimeException) keyValue;
@@ -415,13 +422,12 @@ public class RankFunDef extends FunDefBase {
               memberValueMap.put( member, keyValue );
             }
           }
-          numValues = memberValueMap.keySet().size();
         } else {
           tupleValueMap = new HashMap<List<Member>, Object>();
           memberValueMap = null;
           for ( List<Member> tuple : list ) {
             evaluator.setContext( tuple );
-            final Object keyValue = keyCalc.evaluate( evaluator );
+            final Object keyValue = rankValue( keyCalc.evaluate( evaluator ) );
             if ( keyValue instanceof RuntimeException ) {
               if ( exception == null ) {
                 exception = (RuntimeException) keyValue;
@@ -439,7 +445,6 @@ public class RankFunDef extends FunDefBase {
               tupleValueMap.put( tuple, keyValue );
             }
           }
-          numValues = tupleValueMap.keySet().size();
         }
       } finally {
         evaluator.restore( savepoint );
@@ -450,6 +455,11 @@ public class RankFunDef extends FunDefBase {
         return exception;
       }
 
+      // One for every element: a set may hold a member twice (N94).
+      int numValues = 0;
+      for ( Integer valueCount : uniqueValueCounterMap.values() ) {
+        numValues += valueCount;
+      }
       final Object[] allValuesSorted = new Object[numValues];
 
       // Now build the sorted array containing all keyValues

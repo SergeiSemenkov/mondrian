@@ -73,6 +73,10 @@ public class RolapNativeRegistry extends RolapNative {
             return null;
         }
 
+        if (args.length > 0 && evaluator.isSetMovedOutOfSubcube(args[0])) {
+            return null;
+        }
+
         NativeEvaluator ne = rn.createEvaluator(evaluator, fun, args);
 
         if (ne != null) {

@@ -412,7 +412,7 @@ public class RolapNativeCrossJoin extends RolapNativeSet {
         try {
             variants = enumerateVariants(operandStates);
             for (CrossJoinArg[] variant : variants) {
-                if (isTrivialVariant(variant)) {
+                if (isTrivialVariant(variant, fun)) {
                     continue;
                 }
                 if (!isVariantValid(evaluator, cube, fun, variant)) {
@@ -593,9 +593,20 @@ public class RolapNativeCrossJoin extends RolapNativeSet {
      * Whether every operand in this combination is pinned to exactly one specific member -
      * typically the "everything collapsed to its All member" combination. No join is needed for
      * this case; it's exactly one concrete tuple, built directly without SQL.
+     *
+     * <p>Whether it has data is then not asked. An axis's NON EMPTY removes it afterwards;
+     * nothing does for NonEmptyCrossJoin, so there only the tuple of All members is taken so and
+     * the others go through SQL (N82: a quarter without sales beside All Gender was returned).
      */
-    private static boolean isTrivialVariant(CrossJoinArg[] variant) {
+    private static boolean isTrivialVariant(CrossJoinArg[] variant, FunDef fun) {
+        final boolean askSql = "NonEmptyCrossJoin".equalsIgnoreCase(fun.getName());
         for (CrossJoinArg arg : variant) {
+            if (askSql
+                && arg instanceof MemberListCrossJoinArg
+                && !((MemberListCrossJoinArg) arg).hasAllMember())
+            {
+                return false;
+            }
             if (!(arg instanceof MemberListCrossJoinArg)
                 || ((MemberListCrossJoinArg) arg).getMembers().size() != 1)
             {
@@ -657,7 +668,7 @@ public class RolapNativeCrossJoin extends RolapNativeSet {
     /**
      * Executes a {@link #tryMultiVariantCrossJoin}-produced plan: runs the ordinary native
      * crossjoin machinery once per pre-validated combination (or builds the single tuple directly
-     * for a fully-pinned combination - see {@link #isTrivialVariant}) and concatenates every
+     * for a fully-pinned combination - see {@link #isTrivialVariant(CrossJoinArg[], FunDef)}) and concatenates every
      * combination's result into one tuple list. Every combination was already validated eagerly
      * in {@link #tryMultiVariantCrossJoin}, so nothing here can discover mid-way that it needs to
      * fall back to something else.
@@ -738,7 +749,7 @@ public class RolapNativeCrossJoin extends RolapNativeSet {
         }
 
         private void executeOneVariant(CrossJoinArg[] variant, TupleList result) {
-            if (isTrivialVariant(variant)) {
+            if (isTrivialVariant(variant, fun)) {
                 final List<Member> tuple = new ArrayList<Member>(variant.length);
                 for (CrossJoinArg arg : variant) {
                     tuple.add(((MemberListCrossJoinArg) arg).getMembers().get(0));

@@ -48,7 +48,7 @@ public class Vba {
         if (expression instanceof Boolean) {
             return (Boolean) expression;
         } else {
-            int i = cInt(expression);
+            int i = cInt(expression).intValue();
             return i != 0;
         }
     }
@@ -64,7 +64,7 @@ public class Vba {
         if (expression instanceof Byte) {
             return (Byte) expression;
         } else {
-            int i = cInt(expression);
+            int i = cInt(expression).intValue();
             return (byte) i;
         }
     }
@@ -127,24 +127,11 @@ public class Vba {
     @Description(
         "Returns an expression that has been converted to a Variant of subtype "
         + "Integer.")
-    public static int cInt(Object expression) {
+    public static Number cInt(Object expression) {
         if (expression instanceof Number) {
-            Number number = (Number) expression;
-            final int intValue = number.intValue();
-            if (number instanceof Float || number instanceof Double) {
-                final double doubleValue = number.doubleValue();
-                if (doubleValue == (double) intValue) {
-                    // Number is already an integer
-                    return intValue;
-                }
-                final double doubleDouble = doubleValue * 2d;
-                if (doubleDouble == Math.floor(doubleDouble)) {
-                    // Number ends in .5 - round towards even required
-                    return (int) Math.round(doubleValue / 2d) * 2;
-                }
-                return (int) Math.round(doubleValue);
-            }
-            return intValue;
+            // A number that ends in .5 is rounded towards even. So is a number
+            // written in the query, a BigDecimal: it was cut off.
+            return whole(Math.rint(((Number) expression).doubleValue()));
         } else {
             // Try to parse as integer before parsing as double. More
             // efficient, and avoids loss of precision.
@@ -152,9 +139,22 @@ public class Vba {
             try {
                 return Integer.parseInt(s);
             } catch (NumberFormatException e) {
-                return new Double(s).intValue();
+                return whole(Math.rint(new Double(s)));
             }
         }
+    }
+
+    /**
+     * A whole number: an Integer, or a Double when it does not fit into one.
+     * Up to engine .146 it was cut to the range of an int, so Int(4000000000)
+     * gave 2147483647 without an error.
+     */
+    private static Number whole(double value) {
+        final int intValue = (int) value;
+        if (value == (double) intValue) {
+            return intValue;
+        }
+        return value;
     }
 
     // public int cLng(Object expression)
@@ -171,14 +171,10 @@ public class Vba {
     @Description(
         "Returns the integer portion of a number. If negative, returns the "
         + "negative number greater than or equal to the number.")
-    public static int fix(Object number) {
+    public static Number fix(Object number) {
         if (number instanceof Number) {
-            int v = ((Number) number).intValue();
-            double dv = ((Number) number).doubleValue();
-            if (v < 0 && v < dv) {
-                v++;
-            }
-            return v;
+            final double value = ((Number) number).doubleValue();
+            return whole(value < 0 ? Math.ceil(value) : Math.floor(value));
         } else {
             throw new InvalidArgumentException(
                 "Invalid parameter. "
@@ -208,14 +204,9 @@ public class Vba {
     @Description(
         "Returns the integer portion of a number. If negative, returns the "
         + "negative number less than or equal to the number.")
-    public static int int_(Object number) {
+    public static Number int_(Object number) {
         if (number instanceof Number) {
-            int v = ((Number) number).intValue();
-            double dv = ((Number) number).doubleValue();
-            if (v < 0 && v > dv) {
-                v--;
-            }
-            return v;
+            return whole(Math.floor(((Number) number).doubleValue()));
         } else {
             throw new InvalidArgumentException(
                 "Invalid parameter. "
@@ -1370,7 +1361,44 @@ public class Vba {
     @Description(
         "Returns a number rounded to a specified number of decimal places.")
     public static double round(double number) {
-        return Math.round(number);
+        return isWhole(number) ? number : Math.round(number);
+    }
+
+    /**
+     * Whether a double is so large that it has no decimals. Math.round cuts
+     * such a number to the range of a long.
+     */
+    private static boolean isWhole(double number) {
+        return Math.abs(number) >= 4503599627370496d; // 2^52
+    }
+
+    // Two functions of the DAX module, which are not in VBA.
+
+    @FunctionName("RoundHalfAwayFromZero")
+    @Signature("RoundHalfAwayFromZero(number, numDigitsAfterDecimal)")
+    @Description(
+        "Returns a number rounded to a specified number of decimal places, a "
+        + "half away from zero, as DAX and Excel do.")
+    public static double roundHalfAwayFromZero(
+        double number, int numDigitsAfterDecimal)
+    {
+        return number < 0
+            ? -round(-number, numDigitsAfterDecimal)
+            : round(number, numDigitsAfterDecimal);
+    }
+
+    @FunctionName("WholeIfNear")
+    @Signature("WholeIfNear(number)")
+    @Description(
+        "Returns the nearest whole number when the number differs from it only "
+        + "by the inaccuracy of a double, otherwise the number.")
+    public static double wholeIfNear(double number) {
+        if (isWhole(number)) {
+            return number;
+        }
+        final double whole = Math.rint(number);
+        return Math.abs(number - whole) <= 1e-9 + Math.abs(number) * 1e-15
+            ? whole : number;
     }
 
     @FunctionName("Round")
@@ -1379,10 +1407,13 @@ public class Vba {
         "Returns a number rounded to a specified number of decimal places.")
     public static double round(double number, int numDigitsAfterDecimal) {
         if (numDigitsAfterDecimal == 0) {
-            return Math.round(number);
+            return round(number);
         }
         final double shift = Math.pow(10d, numDigitsAfterDecimal);
         double numberScaled = number * shift;
+        if (isWhole(numberScaled)) {
+            return number;
+        }
         double resultScaled = Math.round(numberScaled);
         return resultScaled / shift;
     }

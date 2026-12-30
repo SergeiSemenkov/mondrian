@@ -52,12 +52,14 @@ class CaseMatchFunDef extends FunDefBase {
         for (int i = 0, j = 1; i < exprCalcs.length; i++) {
             matchCalcs[i] = compiler.compileScalar(args[j++], true);
             calcList.add(matchCalcs[i]);
-            exprCalcs[i] = compiler.compile(args[j++]);
+            exprCalcs[i] =
+                compileBranch(compiler, args[j++], getReturnCategory());
             calcList.add(exprCalcs[i]);
         }
         final Calc defaultCalc =
             args.length % 2 == 0
-            ? compiler.compile(args[args.length - 1])
+            ? compileBranch(
+                compiler, args[args.length - 1], getReturnCategory())
             : ConstantCalc.constantNull(call.getType());
         calcList.add(defaultCalc);
         final Calc[] calcs = calcList.toArray(new Calc[calcList.size()]);
@@ -97,8 +99,24 @@ class CaseMatchFunDef extends FunDefBase {
             if (args.length < 3) {
                 return null;
             }
+            for (int returnType : branchCategories(args[2])) {
+                conversions.clear();
+                final FunDef funDef =
+                    resolve(args, returnType, validator, conversions);
+                if (funDef != null) {
+                    return funDef;
+                }
+            }
+            return null;
+        }
+
+        private FunDef resolve(
+            Exp[] args,
+            int returnType,
+            Validator validator,
+            List<Conversion> conversions)
+        {
             int valueType = args[0].getCategory();
-            int returnType = args[2].getCategory();
             int j = 0;
             int clauseCount = (args.length - 1) / 2;
             int mismatchingArgs = 0;

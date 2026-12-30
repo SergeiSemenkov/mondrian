@@ -36,6 +36,11 @@ class FormatFunDef extends FunDefBase {
         super(dummyFunDef);
     }
 
+    /** A blank number of a calculation (DoubleNull), which was written as 0. */
+    private static Object blankAsNull(Object value) {
+        return Ties.isBlank(value) ? null : value;
+    }
+
     public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler) {
         final Exp[] args = call.getArgs();
         final Calc calc = compiler.compileScalar(call.getArg(0), true);
@@ -47,7 +52,7 @@ class FormatFunDef extends FunDefBase {
             final Format format = new Format(formatString, locale);
             return new AbstractStringCalc(call, new Calc[] {calc}) {
                 public String evaluateString(Evaluator evaluator) {
-                    final Object o = calc.evaluate(evaluator);
+                    final Object o = blankAsNull(calc.evaluate(evaluator));
                     return format.format(o);
                 }
             };
@@ -57,7 +62,7 @@ class FormatFunDef extends FunDefBase {
                     compiler.compileString(call.getArg(1));
             return new AbstractStringCalc(call, new Calc[] {calc, stringCalc}) {
                 public String evaluateString(Evaluator evaluator) {
-                    final Object o = calc.evaluate(evaluator);
+                    final Object o = blankAsNull(calc.evaluate(evaluator));
                     final String formatString =
                             stringCalc.evaluateString(evaluator);
                     final Format format =

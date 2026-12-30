@@ -121,6 +121,9 @@ public class RolapEvaluator implements Evaluator {
    */
   private boolean[] roleRollupHierarchies;
 
+  /** Values bound around what is being evaluated (BindValue), name and value in turn, innermost last; null when none. */
+  private List<Object> boundValues;
+
   /**
    * List of lists of tuples or members, rarely used, but overrides the ordinary dimensional context if set when a cell
    * value comes to be evaluated.
@@ -190,6 +193,7 @@ public class RolapEvaluator implements Evaluator {
     calcBaseAggregationCount = parent.calcBaseAggregationCount;
     setHierarchies = parent.setHierarchies;
     roleRollupHierarchies = parent.roleRollupHierarchies;
+    boundValues = parent.boundValues;
     slicerMembers = new ArrayList<Member>( parent.slicerMembers );
     slicerMembersByHierarchy = new HashMap<Hierarchy, Set<Member>>( parent.slicerMembersByHierarchy );
     slicerTuples = parent.slicerTuples;
@@ -402,6 +406,14 @@ public class RolapEvaluator implements Evaluator {
       commands[commandCount++] = Command.SET_CELL_READER;
       this.cellReader = cellReader;
     }
+  }
+
+  /**
+   * Whether cells that the current pass asked for are not loaded yet: values may be placeholders, and the expression
+   * is evaluated again when the cells are there.
+   */
+  public final boolean isLoading() {
+    return cellReader != null && cellReader.isDirty();
   }
 
   public CellReader getCellReader() {
@@ -1124,6 +1136,9 @@ public class RolapEvaluator implements Evaluator {
     if ( includeAggregationList ) {
       key.add( aggregationLists );
     }
+    if ( boundValues != null ) {
+      key.add( boundValues );
+    }
     return key;
   }
 
@@ -1138,6 +1153,28 @@ public class RolapEvaluator implements Evaluator {
   /** Keeps {@code value} for {@link #getExecutionValue}. */
   public final void putExecutionValue( Object key, Object value ) {
     root.putCacheResult( key, value, true );
+  }
+
+  /** An evaluator with this one's context, and {@code value} to read by {@code name} in it. */
+  public final RolapEvaluator bindValue( String name, Object value ) {
+    final RolapEvaluator evaluator = push();
+    final List<Object> values = new ArrayList<>( boundValues == null ? 2 : boundValues.size() + 2 );
+    if ( boundValues != null ) {
+      values.addAll( boundValues );
+    }
+    values.add( name );
+    values.add( value );
+    evaluator.boundValues = values;
+    return evaluator;
+  }
+
+  public final Object getBoundValue( String name ) {
+    for ( int i = boundValues == null ? 0 : boundValues.size(); i > 0; i -= 2 ) {
+      if ( name.equals( boundValues.get( i - 2 ) ) ) {
+        return boundValues.get( i - 1 );
+      }
+    }
+    throw Util.newInternal( "BoundValue outside its BindValue" );
   }
 
   public final Object getCachedResult( ExpCacheDescriptor cacheDescriptor ) {
@@ -1634,6 +1671,45 @@ public class RolapEvaluator implements Evaluator {
       commands[commandCount++] = Command.SET_SET_HIERARCHIES;
       setHierarchies = entered;
     }
+  }
+
+  /**
+   * Whether a calculation goes through a set whose own columns the subselect restricts. The set's members are moved
+   * to, so the subselect does not hold for them ({@link #getColumnsMovedByCalculation}); a native evaluation, which
+   * puts the whole subselect into its SQL, would lose them: Count(Filter(families, sales > 1)) was 1 under a
+   * subselect on Food, and 3 on a virtual cube, which has no native evaluation (N63, 2026-12-29).
+   */
+  final boolean isSetMovedOutOfSubcube( Exp set ) {
+    if ( calcBaseMembers == null || getQuery().getSubcube() == null || !( set.getType() instanceof SetType ) ) {
+      return false;
+    }
+    final StarPredicate predicate = getSubcubePredicate();
+    final RolapCube baseCube = getMeasureCube();
+    if ( predicate == null || baseCube == null ) {
+      return false;
+    }
+    final BitKey restricted = predicate.getConstrainedColumnBitKey();
+    // Nor does it hold where the calculation stands on another member of a restricted column: TOPN by sales inside
+    // CALCULATE(..., state = "CA") under a slicer on WA and OR ranked by nothing (N92).
+    final BitKey moved = getColumnsMovedByCalculation( baseCube, restricted );
+    if ( moved != null && moved.intersects( restricted ) ) {
+      return true;
+    }
+    final BitKey own = restricted.emptyCopy();
+    for ( Hierarchy hierarchy : ( (SetType) set.getType() ).getHierarchies() ) {
+      if ( hierarchy instanceof RolapHierarchy && !hierarchy.getDimension().isMeasures() ) {
+        final Level[] levels = hierarchy.getLevels();
+        for ( Level level = levels[levels.length - 1]; level != null && !level.isAll(); level = level.getParentLevel() ) {
+          if ( level instanceof RolapCubeLevel ) {
+            final RolapStar.Column column = ( (RolapCubeLevel) level ).getBaseStarKeyColumn( baseCube );
+            if ( column != null ) {
+              own.set( column.getBitPosition() );
+            }
+          }
+        }
+      }
+    }
+    return own.intersects( restricted );
   }
 
   /** The members this evaluator aggregates over on {@code hierarchy} are what a role sees of its total. */

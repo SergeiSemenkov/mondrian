@@ -12,6 +12,7 @@
 package mondrian.olap.fun;
 
 import mondrian.calc.Calc;
+import mondrian.calc.ExpCompiler;
 import mondrian.calc.DoubleCalc;
 import mondrian.calc.ResultStyle;
 import mondrian.calc.TupleCursor;
@@ -533,10 +534,11 @@ public class FunUtil extends Util {
         total += ( (Number) o ).doubleValue();
       }
     }
+    final java.util.Set<List<Member>> done = new java.util.HashSet<List<Member>>();
     for ( int i = 0; i < memberCount; i++ ) {
       final List<Member> key = members.get( i );
       final Object o = mapMemberToValue.get( key );
-      if ( o instanceof Number ) {
+      if ( o instanceof Number && done.add( key ) ) { // once for a tuple that is in the set twice (N83)
         double d = ( (Number) o ).doubleValue();
         mapMemberToValue.put(
           key,
@@ -980,13 +982,35 @@ public class FunUtil extends Util {
     return new Double( covar / (double) n );
   }
 
+  /**
+   * Compiles a branch of a CASE. When the CASE gives a value, a member or tuple stands for its value; compiled as it is,
+   * the cell showed the member's name.
+   */
+  static Calc compileBranch( ExpCompiler compiler, Exp branch, int returnCategory ) {
+    final int category = branch.getCategory();
+    return Category.isScalar( returnCategory ) && ( category == Category.Member || category == Category.Tuple )
+      ? compiler.compileScalar( branch, false )
+      : compiler.compile( branch );
+  }
+
+  /**
+   * The categories a CASE can have, given its first branch: that of the branch, or, for a member or tuple, that of its
+   * value too, when the other branches are values.
+   */
+  static int[] branchCategories( Exp firstBranch ) {
+    final int category = firstBranch.getCategory();
+    return category == Category.Member || category == Category.Tuple
+      ? new int[] { category, Category.Numeric, Category.String, Category.Value }
+      : new int[] { category };
+  }
+
   static Object stdev(
     Evaluator evaluator,
     TupleList members,
     Calc exp,
     boolean biased ) {
     Object o = var( evaluator, members, exp, biased );
-    return ( o instanceof Double )
+    return ( o instanceof Double && o != Util.nullValue )
       ? new Double( Math.sqrt( ( (Number) o ).doubleValue() ) )
       : o;
   }
@@ -1242,6 +1266,9 @@ public class FunUtil extends Util {
     Member ancestorMember ) {
     if ( ancestorMember.isNull() ) {
       return ancestorMember;
+    }
+    if ( member.isNull() ) {
+      return member;
     }
     if ( member.getHierarchy() != ancestorMember.getHierarchy() ) {
       throw MondrianResource.instance().CousinHierarchyMismatch.ex(

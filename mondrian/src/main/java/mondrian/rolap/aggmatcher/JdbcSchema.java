@@ -1165,9 +1165,9 @@ public class JdbcSchema {
     }
 
     protected void remove() {
-        // set ALL instance variables to null
+        // The data source stays: another schema on it may have this object from makeDB and be loading
+        // its tables. Without it, that schema's session failed to open with a NullPointerException.
         clear();
-        dataSource = null;
     }
 
     /**

@@ -204,8 +204,6 @@ class DrilldownLevelFunDef extends FunDefBase {
 
         List<Member> drilledSet = new ArrayList<Member>();
 
-        List<Member> parentMembers = new ArrayList<Member>();
-
         for (int i = 0, m = list.size(); i < m; i++) {
             Member member = list.get(i);
             drilledSet.add(member);
@@ -224,20 +222,12 @@ class DrilldownLevelFunDef extends FunDefBase {
             if ((byTreeDepth ? member.getDepth() : member.getLevel().getDepth()) == searchDepth
                 && !FunUtil.isAncestorOf(member, nextMember, true))
             {
-                parentMembers.add(member);
-            }
-        }
-
-        for(Member parentMember: parentMembers) {
-            List<Member> childMembers =
-                    evaluator.getSchemaReader().getMemberChildren(parentMember);
-            for (Member childMember : childMembers) {
-                drilledSet.add(childMember);
-            }
-            List<Member> childrenCalcMembers = calcMembersByParent.get(parentMember);
-            if(childrenCalcMembers != null) {
-                for (Member childMember : childrenCalcMembers) {
-                    drilledSet.add(childMember);
+                // Its children follow it, not the whole set (N81).
+                drilledSet.addAll(
+                    evaluator.getSchemaReader().getMemberChildren(member));
+                List<Member> childrenCalcMembers = calcMembersByParent.get(member);
+                if (childrenCalcMembers != null) {
+                    drilledSet.addAll(childrenCalcMembers);
                 }
             }
         }

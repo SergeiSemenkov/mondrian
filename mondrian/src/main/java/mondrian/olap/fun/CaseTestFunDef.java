@@ -51,12 +51,15 @@ class CaseTestFunDef extends FunDefBase {
             conditionCalcs[i] =
                     compiler.compileBoolean(args[j++]);
             calcList.add(conditionCalcs[i]);
-            exprCalcs[i] = compiler.compile(args[j++]);
+            exprCalcs[i] =
+                    compileBranch(compiler, args[j++], getReturnCategory());
             calcList.add(exprCalcs[i]);
         }
         final Calc defaultCalc =
             args.length % 2 == 1
-            ? compiler.compileScalar(args[args.length - 1], true)
+            ? Category.isScalar(getReturnCategory())
+                ? compiler.compileScalar(args[args.length - 1], true)
+                : compiler.compile(args[args.length - 1])
             : ConstantCalc.constantNull(call.getType());
         calcList.add(defaultCalc);
         final Calc[] calcs = calcList.toArray(new Calc[calcList.size()]);
@@ -96,10 +99,26 @@ class CaseTestFunDef extends FunDefBase {
             if (args.length < 2) {
                 return null;
             }
+            for (int returnType : branchCategories(args[1])) {
+                conversions.clear();
+                final FunDef funDef =
+                    resolve(args, returnType, validator, conversions);
+                if (funDef != null) {
+                    return funDef;
+                }
+            }
+            return null;
+        }
+
+        private FunDef resolve(
+            Exp[] args,
+            int returnType,
+            Validator validator,
+            List<Conversion> conversions)
+        {
             int j = 0;
             int clauseCount = args.length / 2;
             int mismatchingArgs = 0;
-            int returnType = args[1].getCategory();
             for (int i = 0; i < clauseCount; i++) {
                 if (!validator.canConvert(
                         j, args[j++], Category.Logical, conversions))

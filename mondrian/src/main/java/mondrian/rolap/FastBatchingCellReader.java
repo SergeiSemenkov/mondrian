@@ -294,8 +294,9 @@ public class FastBatchingCellReader implements CellReader {
                     // index is informed that this header is there,
                     // so a LoadBatchCommand might still return
                     // it on the next iteration.
-                    if (cube.getStar() != null) {
-                        cacheMgr.remove(cube.getStar(), header);
+                    final RolapStar star = starOf(header, cellRequests1);
+                    if (star != null) {
+                        cacheMgr.remove(star, header);
                     }
                     ++failureCount;
                     continue;
@@ -516,7 +517,8 @@ public class FastBatchingCellReader implements CellReader {
             final Map<SegmentHeader, SegmentBody> map =
                 new HashMap<SegmentHeader, SegmentBody>();
             for (SegmentHeader header : headers) {
-                SegmentBody body = loadSegmentFromCache(headerBodies, header);
+                SegmentBody body = loadSegmentFromCache(
+                    headerBodies, header, rollup.measure.getStar());
                 if (body == null) {
                     // To proceed with a candidate, require all headers to
                     // be in cache.
@@ -529,9 +531,26 @@ public class FastBatchingCellReader implements CellReader {
         return null;
     }
 
+    /**
+     * The star that the segment belongs to: the cube's, or on a virtual cube
+     * that of the requested measures over the segment's fact table.
+     */
+    private RolapStar starOf(SegmentHeader header, List<CellRequest> requests) {
+        for (CellRequest request : requests) {
+            final RolapStar star = request.getMeasure().getStar();
+            if (star.getFactTable().getAlias().equals(
+                    header.rolapStarFactTableName))
+            {
+                return star;
+            }
+        }
+        return cube.getStar();
+    }
+
     private SegmentBody loadSegmentFromCache(
         Map<SegmentHeader, SegmentBody> headerBodies,
-        SegmentHeader header)
+        SegmentHeader header,
+        RolapStar star)
     {
         SegmentBody body = headerBodies.get(header);
         if (body != null) {
@@ -539,9 +558,11 @@ public class FastBatchingCellReader implements CellReader {
         }
         body = cacheMgr.compositeCache.get(header);
         if (body == null) {
-            if (cube.getStar() != null) {
-                cacheMgr.remove(cube.getStar(), header);
-            }
+            // From the index of the measure's star. A virtual cube has no star
+            // of its own: the header stayed in the index, the same rollup was
+            // planned on every pass, and the query failed after 10 passes
+            // (engine .147).
+            cacheMgr.remove(star, header);
             return null;
         }
         headerBodies.put(header, body);

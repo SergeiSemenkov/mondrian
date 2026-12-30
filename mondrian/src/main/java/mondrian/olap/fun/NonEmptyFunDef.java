@@ -14,6 +14,7 @@ import mondrian.calc.impl.*;
 import mondrian.mdx.ResolvedFunCall;
 import mondrian.olap.*;
 import mondrian.olap.type.*;
+import mondrian.rolap.RolapUtil;
 import mondrian.server.Execution;
 import mondrian.server.Locus;
 import mondrian.util.CancellationChecker;
@@ -89,14 +90,23 @@ class NonEmptyFunDef extends FunDefBase {
                 for (List<Member> leftTuple : leftTuples) {
                     if(this.listCalc2 != null) {
                         if (rightTuples != null && !rightTuples.isEmpty()) {
+                            boolean notReady = false;
                             for (List<Member> rightTuple : rightTuples) {
                                 evaluator.setContext(leftTuple);
                                 evaluator.setContext(rightTuple);
                                 Object tupleResult = evaluator.evaluateCurrent();
-                                if (tupleResult != null) {
+                                if (tupleResult == RolapUtil.valueNotReadyException) {
+                                    // Not loaded yet: ask for the others in the same pass too, not one cell of a
+                                    // row per pass ("Failed to load all aggregations after 10 passes", N84).
+                                    notReady = true;
+                                } else if (tupleResult != null) {
+                                    notReady = false;
                                     result.add(leftTuple);
                                     break;
                                 }
+                            }
+                            if (notReady) {
+                                result.add(leftTuple);
                             }
                         }
                     }
@@ -116,7 +126,10 @@ class NonEmptyFunDef extends FunDefBase {
         }
 
         public boolean dependsOn(Hierarchy hierarchy) {
-            return anyDependsButFirst(getCalcs(), hierarchy);
+            // It reads the current cell, so all but the hierarchies its sets put in place.
+            return anyDepends(getCalcs(), hierarchy)
+                || !listCalc1.getType().usesHierarchy(hierarchy, true)
+                    && (listCalc2 == null || !listCalc2.getType().usesHierarchy(hierarchy, true));
         }
     }
 }

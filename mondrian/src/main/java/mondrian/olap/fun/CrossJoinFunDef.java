@@ -32,6 +32,7 @@ import mondrian.mdx.MdxVisitorImpl;
 import mondrian.mdx.MemberExpr;
 import mondrian.mdx.ParameterExpr;
 import mondrian.mdx.ResolvedFunCall;
+import mondrian.olap.Category;
 import mondrian.olap.Dimension;
 import mondrian.olap.Evaluator;
 import mondrian.olap.Exp;
@@ -51,6 +52,7 @@ import mondrian.olap.type.MemberType;
 import mondrian.olap.type.SetType;
 import mondrian.olap.type.TupleType;
 import mondrian.olap.type.Type;
+import mondrian.olap.type.TypeUtil;
 import mondrian.resource.MondrianResource;
 import mondrian.rolap.RolapEvaluator;
 import mondrian.rolap.RolapStar;
@@ -67,6 +69,7 @@ import org.apache.logging.log4j.LogManager;
 import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -1164,7 +1167,20 @@ public class CrossJoinFunDef extends FunDefBase {
       if ( validator.requiresExpression() ) {
         return null;
       }
+      if ( args.length == 2 && isCell( args[0] ) && isCell( args[1] )
+        && !Collections.disjoint( TypeUtil.getHierarchies( args[0].getType() ),
+          TypeUtil.getHierarchies( args[1].getType() ) ) )
+      {
+        // ([Unit Sales], [F]) * ([Unit Sales], [M]): a tuple cannot have a
+        // hierarchy twice, so these are two numbers. In an argument that may be
+        // a set or a value, such as that of IIf, it was taken for a crossjoin.
+        return null;
+      }
       return super.resolve( args, validator, conversions );
+    }
+
+    private static boolean isCell( Exp exp ) {
+      return exp.getCategory() == Category.Member || exp.getCategory() == Category.Tuple;
     }
 
     protected FunDef createFunDef( Exp[] args, FunDef dummyFunDef ) {

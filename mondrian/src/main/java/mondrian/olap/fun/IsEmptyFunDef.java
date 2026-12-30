@@ -48,7 +48,7 @@ class IsEmptyFunDef extends FunDefBase {
         return new AbstractBooleanCalc(call, new Calc[] {calc}) {
             public boolean evaluateBoolean(Evaluator evaluator) {
                 Object o = calc.evaluate(evaluator);
-                return o == null;
+                return o == null || o == FunUtil.nullValue;
             }
         };
     }

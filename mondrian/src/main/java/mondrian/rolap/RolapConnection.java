@@ -813,6 +813,7 @@ public class RolapConnection extends ConnectionBase {
       final Locus locus = new Locus( execution, null, "Loading cells" );
       Locus.push( locus );
       Result result;
+      final int cellsCount;
       try {
         statement.start( execution );
         query.prepareSubcubePredicates();
@@ -827,12 +828,16 @@ public class RolapConnection extends ConnectionBase {
           ++i;
         }
         checkReturnedCellLimit( query, result );
+        // Within the locus: an axis that no cell was read on is materialized
+        // here. With no rows left, a CrossJoin on the columns failed with an
+        // EmptyStackException.
+        cellsCount = result.getCellsCount();
       } finally {
         Locus.pop( locus );
         ( (RolapCube) query.getCube() ).clearCachedAggregations( true );
       }
       statement.end( execution );
-      MdxMetrics.resultCellsCount.labels(catalogName, cubeName, userId, language).inc(result.getCellsCount());
+      MdxMetrics.resultCellsCount.labels(catalogName, cubeName, userId, language).inc(cellsCount);
       return result;
     } catch ( ResultLimitExceededException e ) {
       // query has been punted

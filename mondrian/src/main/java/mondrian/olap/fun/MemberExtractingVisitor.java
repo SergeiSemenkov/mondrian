@@ -194,7 +194,7 @@ public class MemberExtractingVisitor extends MdxVisitorImpl {
     }
 
     public Object visit(ResolvedFunCall funCall) {
-        if (funCall == call) {
+        if (funCall == call || onlyAsksAboutMembers(funCall)) {
             turnOffVisitChildren();
         } else if (blacklist.contains(funCall.getFunName())) {
             for (Exp arg : funCall.getArgs()) {
@@ -206,6 +206,37 @@ public class MemberExtractingVisitor extends MdxVisitorImpl {
             turnOffVisitChildren();
         }
         return null;
+    }
+
+    /**
+     * Whether a call counts members, or reads the name or a property of one, and no cell: whatever members it goes
+     * through, the cells of the measure around it stay where they are. DAX's HASONEVALUE is one,
+     * Count({Ancestor(c.CurrentMember, level)}) = 1: taken for a measure that leaves the row, a crossjoin of months
+     * and states kept those without facts (N89).
+     */
+    private static boolean onlyAsksAboutMembers(ResolvedFunCall funCall) {
+        final String name = funCall.getFunName();
+        return ("Count".equalsIgnoreCase(name) || "Name".equalsIgnoreCase(name) || "Caption".equalsIgnoreCase(name)
+                || "UniqueName".equalsIgnoreCase(name) || "Properties".equalsIgnoreCase(name))
+            && !readsCells(funCall.getArg(0));
+    }
+
+    private static boolean readsCells(Exp exp) {
+        if (exp instanceof MemberExpr) {
+            final Member member = ((MemberExpr) exp).getMember();
+            return member.isMeasure() || member.isCalculated();
+        }
+        if (exp instanceof ResolvedFunCall) {
+            for (Exp arg : ((ResolvedFunCall) exp).getArgs()) {
+                if (readsCells(arg)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        // A named set or a parameter may read cells itself.
+        return !(exp instanceof Literal || exp instanceof LevelExpr || exp instanceof HierarchyExpr
+            || exp instanceof DimensionExpr);
     }
 
     private void addMember(Member member) {

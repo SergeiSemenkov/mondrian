@@ -2672,6 +2672,24 @@ public class Query extends QueryPart {
                     baseCube, listOfSubcubeSets, argExp, negated);
             }
         } else if (funName.equals("{}")) {
+            for (Exp argExp : funCall.getArgs()) {
+                if (argExp instanceof MemberExpr && ((MemberExpr) argExp).getMember().isAll()) {
+                    // {All, F}: everything, not F alone.
+                    if (negated) {
+                        listOfSubcubeSets.add(falseOn(baseCube, exp));
+                    }
+                    return;
+                }
+            }
+            for (Exp argExp : funCall.getArgs()) {
+                if (argExp instanceof FunCall
+                    && (argExp.getType() instanceof SetType || argExp.getType() instanceof MemberType))
+                {
+                    addEvaluatedSetToSubcubePredicates(
+                        baseCube, listOfSubcubeSets, exp, negated); // {X.Children}, {X.FirstChild}
+                    return;
+                }
+            }
             addSetToSubcubePredicates(baseCube, listOfSubcubeSets, funCall, negated);
         } else if (funName.equals("-")) {
             addSetExpressionToSubcubePredicates(
@@ -2700,6 +2718,10 @@ public class Query extends QueryPart {
                 && ((FunCall) headSetExp).getFunName().equals("{}"))
             {
                 headSetExp = truncateSetFunCall((FunCall) headSetExp, headCount);
+            } else if (headCount != Integer.MAX_VALUE) {
+                addEvaluatedSetToSubcubePredicates(
+                    baseCube, listOfSubcubeSets, exp, negated);
+                return;
             }
             addSetExpressionToSubcubePredicates(
                 baseCube, listOfSubcubeSets, headSetExp, negated);
@@ -2751,12 +2773,13 @@ public class Query extends QueryPart {
                 baseCube, listOfSubcubeSets, funCall, negated);
         } else if (funName.equalsIgnoreCase("AllMembers")
             || funName.equalsIgnoreCase("Members")
-            || funName.equalsIgnoreCase("Children")
-            || funName.equalsIgnoreCase("Descendants"))
+            || (funName.equalsIgnoreCase("Children")
+                || funName.equalsIgnoreCase("Descendants"))
+                && funCall.getArg(0) instanceof MemberExpr
+                && ((MemberExpr) funCall.getArg(0)).getMember().isAll())
         {
-            // These functions mean "all/descendants of members in this
-            // hierarchy" — no dimension restriction to add as a predicate.
-            // Simply skip; the dimension is unrestricted.
+            // Every member of the hierarchy: no restriction. Those of one member are one: until
+            // engine .148 FROM (SELECT [Product].[Drink].Children ...) read every product (N75).
         } else {
             // TopCount, Generate, Except, ... (Excel's Top N): the members the set gives
             addEvaluatedSetToSubcubePredicates(
@@ -2816,6 +2839,15 @@ public class Query extends QueryPart {
                 listOfSubcubeSets.add(falseOn(baseCube, setExp));
             }
             return;
+        }
+        for (Exp member : members) {
+            if (member instanceof MemberExpr && ((MemberExpr) member).getMember().isAll()) {
+                // Ascendants(F) has the All member: everything, as {All, F} is (N95).
+                if (negated) {
+                    listOfSubcubeSets.add(falseOn(baseCube, setExp));
+                }
+                return;
+            }
         }
         addSetToSubcubePredicates(
             baseCube,
@@ -3033,6 +3065,7 @@ public class Query extends QueryPart {
         // BI's [Employees.Level 02] = "Derrick Whelply" gave his own salary, not the team's).
         if (!isSupportedNonEmptyFilterCondition(baseCube, conditionExp)
             || roleRestrictsDimensionOf(setExp)
+            || !isAtLowestLevel(setExp)
             || isOverParentChildLevel(setExp))
         {
             // a caption or a measure: keep the members the Filter gives
@@ -3052,6 +3085,36 @@ public class Query extends QueryPart {
                     ? new NotPredicate(conditionPredicate)
                     : conditionPredicate);
         }
+    }
+
+    /**
+     * Whether the members of a set are of the lowest level of their hierarchy, the one whose columns a condition on
+     * <code>[Store].CurrentMember.Name</code> becomes. Over the states it compared the store's name: "CA" kept
+     * nothing, and a quarter's name was no number for the month (N76).
+     */
+    private static boolean isAtLowestLevel(Exp setExp) {
+        Type type = setExp.getType();
+        if (type instanceof SetType) {
+            type = ((SetType) type).getElementType();
+        }
+        for (Type element : type instanceof TupleType
+            ? ((TupleType) type).elementTypes : new Type[] {type})
+        {
+            final Hierarchy hierarchy = element.getHierarchy();
+            if (hierarchy == null) {
+                continue;
+            }
+            final Level[] levels = hierarchy.getLevels();
+            if (levels.length <= (hierarchy.hasAll() ? 2 : 1)) {
+                continue; // one level only
+            }
+            if (element.getLevel() == null
+                || element.getLevel().getDepth() != levels[levels.length - 1].getDepth())
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

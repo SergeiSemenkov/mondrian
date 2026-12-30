@@ -131,6 +131,9 @@ class OpeningClosingPeriodFunDef extends FunDefBase {
         {
             public Member evaluateMember(Evaluator evaluator) {
                 Member member = memberCalc.evaluateMember(evaluator);
+                if (member.isNull()) {
+                    return member;
+                }
 
                 // If the level argument is present, use it. Otherwise use the
                 // level immediately after that of the member argument.

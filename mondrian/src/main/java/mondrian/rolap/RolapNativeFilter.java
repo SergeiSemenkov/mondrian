@@ -166,6 +166,15 @@ public class RolapNativeFilter extends RolapNativeSet {
     return true;
   }
 
+  /** Whether a set is some members of its level: a list, or those beneath a member. */
+  private static boolean isPartOfLevel( CrossJoinArg arg ) {
+    if ( arg instanceof mondrian.rolap.sql.MemberListCrossJoinArg ) {
+      return true;
+    }
+    final java.util.List<RolapMember> members = arg.getMembers();
+    return members != null && !members.isEmpty() && !( members.size() == 1 && members.get( 0 ).isAll() );
+  }
+
   NativeEvaluator createEvaluator( RolapEvaluator evaluator, FunDef fun, Exp[] args ) {
     if ( !isEnabled() ) {
       return null;
@@ -229,6 +238,12 @@ public class RolapNativeFilter extends RolapNativeSet {
     // addContextConstraint()
     // method which gets called when generating the native SQL.
     if ( SqlConstraintUtils.containsCalculatedMember( Arrays.asList( evaluator.getNonAllMembers() ), true ) ) {
+      return null;
+    }
+
+    // Without a measure the SQL reads the level's table alone, with the condition but not with what the set itself is:
+    // Filter([Drink].Children, Name = "Dairy") gave the Dairy of Food as well (N77).
+    if ( sql.getStoredMeasure() == null && !evaluator.isNonEmpty() && cjArgs.length == 1 && isPartOfLevel( cjArgs[0] ) ) {
       return null;
     }
 

@@ -149,6 +149,9 @@ class DescendantsFunDef extends FunDefBase {
         call, new Calc[] { memberCalc, depthCalc } ) {
         public TupleList evaluateList( Evaluator evaluator ) {
           final Member member = memberCalc.evaluateMember( evaluator );
+          if ( member == null || member.isNull() ) {
+            return new UnaryTupleList( new ArrayList<Member>() ); // [Q1].PrevMember of the first year
+          }
           List<Member> result = new ArrayList<Member>();
           int depth = -1;
           if ( depthCalc != null ) {
@@ -173,6 +176,9 @@ class DescendantsFunDef extends FunDefBase {
         call, new Calc[] { memberCalc, depthCalc } ) {
         public TupleList evaluateList( Evaluator evaluator ) {
           final Member member = memberCalc.evaluateMember( evaluator );
+          if ( member == null || member.isNull() ) {
+            return new UnaryTupleList( new ArrayList<Member>() ); // [Q1].PrevMember of the first year
+          }
           List<Member> result = new ArrayList<Member>();
           final int depth = depthCalc.evaluateInteger( evaluator );
           final SchemaReader schemaReader =
@@ -197,6 +203,9 @@ class DescendantsFunDef extends FunDefBase {
           final Evaluator context =
             evaluator.isNonEmpty() ? evaluator : null;
           final Member member = memberCalc.evaluateMember( evaluator );
+          if ( member == null || member.isNull() ) {
+            return new UnaryTupleList( new ArrayList<Member>() ); // [Q1].PrevMember of the first year
+          }
           List<Member> result = new ArrayList<Member>();
           final SchemaReader schemaReader =
             evaluator.getSchemaReader();
@@ -268,9 +277,7 @@ class DescendantsFunDef extends FunDefBase {
     final int depthLimit,
     final Evaluator evaluator) {
     if ( !schemaReader.isDrillable( member ) ) {
-      if ( depthLimit >= 0 ) {
-        result.add( member );
-      }
+      result.add( member ); // the leaf itself, as at any depth (N79)
       return;
     }
     List<Member> children = new ArrayList<Member>();
@@ -339,6 +346,13 @@ class DescendantsFunDef extends FunDefBase {
     // (a city). This is why we repeat the before/self/after logic for
     // each member.
     final int levelDepth = level.getDepth();
+    if ( self && !before && !after && !leaves && ancestor.isAll() && !level.isAll() && level instanceof mondrian.rolap.RolapLevel
+      && !( (mondrian.rolap.RolapLevel) level ).isParentChild() ) {
+      // All of the level: read it at once, as <Level>.Members does. Level by level a NON EMPTY axis sent one joined
+      // query for each level above it (24 s for the product departments of one store type, 0.3 s so).
+      result.addAll( schemaReader.getLevelMembers( level, false, context ) );
+      return;
+    }
     List<Member> members = Collections.singletonList( ancestor );
     // Each pass, "fertileMembers" has the same contents as "members",
     // except that we omit members whose children we are not interested

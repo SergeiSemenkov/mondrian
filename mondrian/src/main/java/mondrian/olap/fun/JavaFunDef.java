@@ -14,6 +14,8 @@ import mondrian.calc.impl.AbstractCalc;
 import mondrian.calc.impl.GenericCalc;
 import mondrian.mdx.ResolvedFunCall;
 import mondrian.olap.*;
+import mondrian.rolap.RolapEvaluator;
+import mondrian.rolap.RolapUtil;
 
 import java.lang.annotation.*;
 import java.lang.reflect.*;
@@ -37,6 +39,8 @@ public class JavaFunDef extends FunDefBase {
         mapClazzToCategory.put(double.class, Category.Numeric);
         mapClazzToCategory.put(Integer.class, Category.Integer);
         mapClazzToCategory.put(int.class, Category.Integer);
+        // A whole number that may be larger than an int.
+        mapClazzToCategory.put(Number.class, Category.Integer);
         mapClazzToCategory.put(boolean.class, Category.Logical);
         mapClazzToCategory.put(Object.class, Category.Value);
         mapClazzToCategory.put(Date.class, Category.DateTime);
@@ -321,6 +325,7 @@ public class JavaFunDef extends FunDefBase {
     private static class JavaMethodCalc extends GenericCalc {
         private final Method method;
         private final Object[] args;
+        private final Class<?>[] parameterTypes;
 
         /**
          * Creates a JavaMethodCalc.
@@ -335,21 +340,69 @@ public class JavaFunDef extends FunDefBase {
             super(call, calcs);
             this.method = method;
             this.args = new Object[calcs.length];
+            this.parameterTypes = method.getParameterTypes();
+        }
+
+        /**
+         * A number as the type of the parameter. The value of a CASE is that
+         * of its branch, a BigDecimal for a number written in the query.
+         */
+        private static Object toParameter(Object arg, Class<?> type) {
+            if (type == double.class && arg instanceof Number) {
+                return arg instanceof Double
+                    ? arg : (Object) ((Number) arg).doubleValue();
+            }
+            if (type == int.class && arg instanceof Number) {
+                return arg instanceof Integer
+                    ? arg : (Object) ((Number) arg).intValue();
+            }
+            return arg;
+        }
+
+        private static Class<?> box(Class<?> type) {
+            return type == double.class ? Double.class
+                : type == int.class ? Integer.class
+                : type == long.class ? Long.class
+                : type == float.class ? Float.class
+                : type;
+        }
+
+        /** Whether cells that this pass asked for are not loaded yet. */
+        private static boolean isLoading(Evaluator evaluator) {
+            return evaluator instanceof RolapEvaluator
+                && ((RolapEvaluator) evaluator).isLoading();
         }
 
         public Object evaluate(Evaluator evaluator) {
             final Calc[] calcs = getCalcs();
             for (int i = 0; i < args.length; i++) {
                 args[i] = calcs[i].evaluate(evaluator);
-                if (args[i] == null) {
-                    return nullValue;
+                if (args[i] == null || args[i] == nullValue) {
+                    // Empty, as every other function gives it. The marker for
+                    // empty is a Double: CDbl, CoalesceEmpty or IsEmpty around
+                    // this function took it for the number 1.2345E-8.
+                    return method.getReturnType() == boolean.class
+                        ? nullValue
+                        : null;
                 }
+                args[i] = toParameter(args[i], parameterTypes[i]);
             }
             try {
                 return method.invoke(null, args);
             } catch (IllegalAccessException e) {
                 throw newEvalException(e);
             } catch (InvocationTargetException e) {
+                if (isLoading(evaluator)) {
+                    // The arguments are not the real ones: CInt of the text
+                    // "NaN", which is a sum with a cell still missing. The
+                    // expression is evaluated again when the cells are there,
+                    // and an error of its own is reported then. Thrown here,
+                    // it ended the query, or the pass at its first cell.
+                    return Number.class.isAssignableFrom(
+                        box(method.getReturnType()))
+                        ? RolapUtil.valueNotReadyException
+                        : nullValue;
+                }
                 throw newEvalException(e.getCause());
             } catch (IllegalArgumentException e) {
                 if (e.getMessage().equals("argument type mismatch")) {
